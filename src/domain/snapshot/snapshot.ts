@@ -80,7 +80,8 @@ export function isAssetCategory(value: unknown): value is AssetCategory {
 
 export interface Account {
   readonly id: string;
-  readonly personId: string;
+  /** The Account Holder. Null for an account in nobody's name — a Company's. */
+  readonly personId: string | null;
   /** The household's own naming — `עו"ש דיסקונט`, `איילון קרן כספית`. */
   readonly name: string;
   /** What the account *is* held in. Balances are never pre-converted. */
@@ -125,7 +126,7 @@ function requireText(value: string, what: string): string {
 }
 
 export interface AccountDefinition {
-  readonly personId: string;
+  readonly personId: string | null;
   readonly name: string;
   readonly currency: Currency;
   readonly valueBasis: ValueBasis;

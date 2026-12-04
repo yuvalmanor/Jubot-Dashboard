@@ -134,29 +134,29 @@ The whole page for Accounts that are typed in by hand.
 
 ### Acceptance criteria
 
-- [ ] The schema additions for this phase exist and are idempotent: `account_balances`,
+- [x] The schema additions for this phase exist and are idempotent: `account_balances`,
       `bucket` and `asset_class` with their backfill, nullable `person_id` and
       `value_basis`, and the derived `category`.
-- [ ] Balance History returns the latest balance on or before a date, gives no balance
+- [x] Balance History returns the latest balance on or before a date, gives no balance
       after an Account closes, and reports staleness at 90 days. Each is covered by tests.
-- [ ] Map View produces the Bucket subtotals, the ₪ / $ split and the Asset Class split
+- [x] Map View produces the Bucket subtotals, the ₪ / $ split and the Asset Class split
       with and without פנסיוני. A Mercury Account (Bucket נזילות, Asset Class נדל"ן) is
       counted in both places correctly. All of this is covered by tests.
-- [ ] The Bank of Israel parser reads a well-formed response, reports a day with no rate,
+- [x] The Bank of Israel parser reads a well-formed response, reports a day with no rate,
       and refuses malformed input. Each case is covered by tests.
-- [ ] Typing a balance and pressing Enter saves it with today's date, and the page shows it
+- [x] Typing a balance and pressing Enter saves it with today's date, and the page shows it
       at once. Escape leaves the balance unchanged.
-- [ ] A second update on the same day replaces the first.
-- [ ] An Account added from a Bucket's "+ חשבון" appears in that Bucket with its amount.
+- [x] A second update on the same day replaces the first.
+- [x] An Account added from a Bucket's "+ חשבון" appears in that Bucket with its amount.
       The only fields required are name, currency, Asset Class and amount.
-- [ ] Closing an Account removes it from the page but keeps its history. Renaming an
+- [x] Closing an Account removes it from the page but keeps its history. Renaming an
       Account and changing its Asset Class are both reflected at once.
-- [ ] Every dollar figure shows its shekel value at the stored rate, and the rate's date is
+- [x] Every dollar figure shows its shekel value at the stored rate, and the rate's date is
       visible beside the total.
-- [ ] When the rate fetch fails, the page shows the last stored rate together with its
+- [x] When the rate fetch fails, the page shows the last stored rate together with its
       date.
-- [ ] Nothing on the page mentions "צילום", Value Basis or Earmarks.
-- [ ] The page is verified in the browser: an ILS Account and a USD Account are added,
+- [x] Nothing on the page mentions "צילום", Value Basis or Earmarks.
+- [x] The page is verified in the browser: an ILS Account and a USD Account are added,
       updated and closed, and the four views read correctly.
 
 ---

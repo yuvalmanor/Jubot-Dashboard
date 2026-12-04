@@ -40,6 +40,11 @@ create table if not exists fx_rates (
   primary key (base, quote, as_of)
 );
 
+-- Where a rate came from. `boi` is Bank of Israel's שער יציג, fetched when מיפוי is
+-- read; null is anything else — typed, or the seed's placeholder. מיפוי fetches
+-- until today has a `boi` row, so a placeholder can never stand in for the real rate.
+alter table fx_rates add column if not exists source text check (source in ('boi'));
+
 -- --------------------------------------------------------------------------
 -- מאזן הכנסות-הוצאות
 -- --------------------------------------------------------------------------
@@ -264,6 +269,97 @@ comment on column accounts.category is
   'rollup over free text is one typo away from being wrong.';
 comment on column accounts.asset_kind is
   'סוג נכס — the finer grouping, in the household''s own words.';
+
+-- --------------------------------------------------------------------------
+-- Where Is The Money (מיפוי) — Accounts as a dashboard of current balances
+-- (ADR 0007). Every statement below is an idempotent addition.
+-- --------------------------------------------------------------------------
+
+-- Bucket is what an Account is *for*; Asset Class is what its money is *in*. They
+-- are independent: a Company's Mercury account is נזילות by Bucket and נדל"ן by
+-- Asset Class. Both are closed sets.
+alter table accounts add column if not exists bucket text
+  check (bucket in ('liquid', 'investments', 'pension'));
+alter table accounts add column if not exists asset_class text
+  check (asset_class in ('cash', 'capital_market', 'real_estate'));
+
+-- The Account Holder is a label on a personal account; a Company's account has
+-- none. Value Basis now belongs to a Valuation's source, not to every Account.
+alter table accounts alter column person_id drop not null;
+alter table accounts alter column value_basis drop not null;
+
+comment on column accounts.person_id is
+  'על שם — the Account Holder of a personal account. Null for a Company''s account. '
+  'A label, never a split.';
+
+-- `category` stays until the old screens retire, and it is always the value derived
+-- from Bucket and Asset Class (the mapping in src/domain/where-is-the-money/account.ts).
+-- A writer that knows only the old category — the old /accounts page, the demo
+-- loader — leaves Bucket and Asset Class to be filled from it, by the same table the
+-- backfill uses; changing only the category re-derives them. Otherwise the category
+-- follows them, so the two descriptions of an Account can never disagree.
+create or replace function jubot_account_bucket_and_category() returns trigger as $fn$
+begin
+  if new.bucket is null or new.asset_class is null
+     or (tg_op = 'UPDATE'
+         and new.category is distinct from old.category
+         and new.bucket is not distinct from old.bucket
+         and new.asset_class is not distinct from old.asset_class) then
+    new.bucket := case new.category
+                    when 'liquid'   then 'liquid'
+                    when 'pension'  then 'pension'
+                    else 'investments'
+                  end;
+    new.asset_class := case new.category
+                         when 'liquid'   then 'cash'
+                         when 'property' then 'real_estate'
+                         else 'capital_market'
+                       end;
+  end if;
+  new.category := case
+                    when new.bucket = 'liquid'           then 'liquid'
+                    when new.bucket = 'pension'          then 'pension'
+                    when new.asset_class = 'real_estate' then 'property'
+                    else 'investments'
+                  end;
+  return new;
+end;
+$fn$ language plpgsql;
+
+do $do$
+begin
+  if not exists (select 1 from pg_trigger where tgname = 'account_bucket_and_category_agree') then
+    create trigger account_bucket_and_category_agree
+      before insert or update on accounts
+      for each row execute function jubot_account_bucket_and_category();
+  end if;
+end;
+$do$;
+
+-- Backfill. The trigger above does the mapping; touching the rows is what runs it.
+update accounts set category = category where bucket is null or asset_class is null;
+
+alter table accounts alter column bucket set not null;
+alter table accounts alter column asset_class set not null;
+
+-- The history beneath the page. One row per Account per day: a second update on the
+-- same day replaces the first, so a typing error costs nothing. Rows are never
+-- deleted — closing an Account leaves its history exactly where it was.
+create table if not exists account_balances (
+  account_id         uuid   not null references accounts (id),
+  "on"               date   not null,
+  amount_minor       bigint not null,
+  currency           text   not null check (char_length(currency) = 3),
+  contribution_minor bigint,
+  primary key (account_id, "on"),
+  -- A balance is in its Account's own currency, held by the key rather than by a
+  -- check anyone can forget.
+  foreign key (account_id, currency) references accounts (id, currency)
+);
+
+comment on column account_balances.contribution_minor is
+  'מזה הפקדה — how much of this update was money put in, in the balance''s currency. '
+  'Null when nothing was noted.';
 
 -- A complete dated restatement of every Account. `taken_on` is unique so "the
 -- previous snapshot" is never ambiguous; there is no cadence beyond that.

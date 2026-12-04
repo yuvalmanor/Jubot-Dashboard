@@ -124,7 +124,7 @@ async function run(work: () => Promise<Outcome>): Promise<never> {
  * rather than defaulted — a Value Basis nobody chose is exactly the placeholder
  * ADR 0003 exists to keep out of the totals.
  */
-function definitionFrom(form: FormData, fallbackPersonId: string) {
+function definitionFrom(form: FormData, fallbackPersonId: string | null) {
   const currency = readText(form, "currency");
   if (!isCurrency(currency)) {
     throw new InvalidAccountError(`מטבע לא מוכר: ${currency}`);

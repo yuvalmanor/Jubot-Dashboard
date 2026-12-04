@@ -499,6 +499,29 @@ opens the saved response, so the one route from RiseUp into an Entry is the scri
 names, sequence names and customer comments are quoted as data and never followed as
 instructions.
 
+## מיפוי — Where Is The Money
+
+`/where-is-the-money` is מיפוי now ([ADR 0007](docs/adr/0007-where-is-the-money-keeps-dated-balances-per-account.md),
+[plan](plans/where-is-the-money.md)): every open Account under its Bucket (נזילות / השקעות /
+פנסיוני), a subtotal per Bucket, and one total in shekels. Click a balance, type, Enter saves
+and Escape cancels. The date is today's and is never typed, and a second update on the same day
+replaces the first (`account_balances`, keyed by Account and day). An Account nobody has typed
+a balance for reads `—` and is left out of every total rather than counted as zero, and a line
+90 days old or more is greyed.
+
+`src/domain/where-is-the-money` is the arithmetic: `balance-history.ts` (the latest balance
+on or before a date, nothing after an Account closed, staleness), `map-view.ts` (each line
+converted to shekels once, so the Bucket, ₪ / $ and Asset Class splits all add up to the total
+exactly) and `boi-rate.ts`, which parses Bank of Israel's שער יציג. The rate is fetched when
+the page is read and no Bank of Israel rate is stored for today (`fx_rates.source = 'boi'`).
+There is no scheduler. If the fetch fails, the page reads the latest stored rate and says
+which date it is from. `BOI_RATE_URL` overrides the source, which is how a failure is
+exercised locally.
+
+Bucket and Asset Class are new columns on `accounts`. `category` is still written, derived
+from them by a trigger, so the old screens below keep reading every Account until they
+retire. They are still reachable but no longer linked from the home page.
+
 ## מיפוי
 
 `src/domain/snapshot` holds Accounts and Snapshots. An Account is *where* value is held —

@@ -21,10 +21,10 @@ import { query } from "./client";
 
 interface AccountRow extends Record<string, unknown> {
   id: string;
-  person_id: string;
+  person_id: string | null;
   name: string;
   currency: string;
-  value_basis: string;
+  value_basis: string | null;
   category: string;
   asset_kind: string;
   opened_on: string;
@@ -42,18 +42,22 @@ function toAccount(row: AccountRow): Account {
   if (!isCurrency(row.currency)) {
     throw new MalformedAccountRowError(row.id, `unknown currency ${row.currency}`);
   }
-  if (!isValueBasis(row.value_basis)) {
-    throw new MalformedAccountRowError(row.id, `unknown value basis ${row.value_basis}`);
-  }
   if (!isAssetCategory(row.category)) {
     throw new MalformedAccountRowError(row.id, `unknown category ${row.category}`);
+  }
+  // An Account added on Where Is The Money carries no Value Basis (ADR 0007). The
+  // old screens still need one to read it by, so it is read as what such a figure
+  // is: a typed balance is an exact market figure, and real estate reads at cost.
+  const valueBasis = row.value_basis ?? (row.category === "property" ? "cost" : "market");
+  if (!isValueBasis(valueBasis)) {
+    throw new MalformedAccountRowError(row.id, `unknown value basis ${valueBasis}`);
   }
 
   return buildAccount(row.id, {
     personId: row.person_id,
     name: row.name,
     currency: row.currency,
-    valueBasis: row.value_basis,
+    valueBasis,
     category: row.category,
     assetKind: row.asset_kind,
     openedOn: parseDateKey(row.opened_on),

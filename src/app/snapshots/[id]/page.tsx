@@ -876,8 +876,8 @@ function RestateForm({
   rsu: RsuLineReading;
   takenOn: CalendarDate;
 }) {
-  const nameOf = (personId: string) =>
-    people.find((person) => person.id === personId)?.displayName ?? personId;
+  const nameOf = (personId: string | null) =>
+    personId === null ? "" : (people.find((person) => person.id === personId)?.displayName ?? personId);
 
   // The one account with no amount field on this form. Everything about its
   // balance is derived, so offering a box to type it in would be offering a way

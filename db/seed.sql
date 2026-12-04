@@ -9,10 +9,12 @@ on conflict (key) do update
       currency     = excluded.currency,
       updated_at   = now();
 
+-- A placeholder rate for an empty database only. Real rates are Bank of Israel's
+-- שער יציג, fetched when מיפוי is read; this file runs on every schema change, so
+-- it must never plant a figure under a date that already has, or will get, a real one.
 insert into fx_rates (base, quote, rate, as_of)
-values ('USD', 'ILS', 3.650000, current_date)
-on conflict (base, quote, as_of) do update
-  set rate = excluded.rate;
+select 'USD', 'ILS', 3.650000, current_date
+ where not exists (select 1 from fx_rates where base = 'USD' and quote = 'ILS');
 
 -- The two People. `email` is the link from a Google sign-in to a Person, so on a
 -- deployed instance these must be the two real addresses — the same two that are
