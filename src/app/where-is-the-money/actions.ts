@@ -31,7 +31,18 @@ import { requireHouseholdEmail } from "@/session";
 
 const PAGE = "/where-is-the-money";
 
-export type MapErrorCode = "bad-account" | "bad-amount" | "unknown-account" | "refused" | "failed";
+export type MapErrorCode =
+  | "bad-account"
+  | "bad-amount"
+  | "duplicate-name"
+  | "unknown-account"
+  | "refused"
+  | "failed";
+
+/** The old unique index on (holder, name) still counts closed Accounts. */
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
+}
 
 function readText(form: FormData, name: string): string {
   const value = form.get(name);
@@ -47,6 +58,9 @@ function failureOf(error: unknown): { code: MapErrorCode; detail: string } {
   if (error instanceof InvalidMapAccountError) return { code: "bad-account", detail: error.message };
   if (error instanceof InvalidMoneyError) return { code: "bad-amount", detail: error.message };
   if (error instanceof BalanceUpdateRefusedError) return { code: "refused", detail: error.message };
+  if (isUniqueViolation(error)) {
+    return { code: "duplicate-name", detail: "יש כבר חשבון בשם הזה על שם אותו אדם, גם אם הוא סגור." };
+  }
   return { code: "failed", detail: error instanceof Error ? error.message : String(error) };
 }
 

@@ -244,7 +244,8 @@ function RateNote({ rate, today }: { rate: UsdRateReading; today: CalendarDate }
   return (
     <div className="text-sm text-stone-600" data-testid="rate-note">
       <p>
-        שער יציג <bdi className="tabular font-medium text-stone-900">{stored.rate}</bdi> ₪ לדולר · מיום{" "}
+        {rate.fromBoi ? "שער יציג" : "שער שמור (לא של בנק ישראל)"}{" "}
+        <bdi className="tabular font-medium text-stone-900">{stored.rate}</bdi> ₪ לדולר · מיום{" "}
         <bdi>{DAY_FORMAT(asOf)}</bdi>
       </p>
       {rate.freshness.kind === "failed" ? (
@@ -578,6 +579,7 @@ function SmallButton({ children }: { children: React.ReactNode }) {
 const ERROR_MESSAGES: Record<MapErrorCode, string> = {
   "bad-account": "פרטי החשבון אינם תקינים.",
   "bad-amount": "הסכום אינו תקין.",
+  "duplicate-name": "השם הזה כבר תפוס.",
   "unknown-account": "החשבון אינו קיים.",
   refused: "הפעולה נדחתה.",
   failed: "הפעולה נכשלה.",

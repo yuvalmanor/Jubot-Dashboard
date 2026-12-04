@@ -1,5 +1,5 @@
 import { parseBoiRates } from "@/domain/where-is-the-money/boi-rate";
-import { type CalendarDate, addDays, dateKey, dateOf, datesEqual } from "@/domain/time/calendar-date";
+import { type CalendarDate, addDays, dateKey, dateOf } from "@/domain/time/calendar-date";
 
 import { type DatedRate, findLatestRate } from "./money-settings";
 import { query } from "./client";
@@ -30,7 +30,20 @@ export type RateFreshness =
 
 export interface UsdRateReading {
   readonly rate: DatedRate | null;
+  /** Whether that rate is Bank of Israel's — anything else is a placeholder or typed, and is not a שער יציג. */
+  readonly fromBoi: boolean;
   readonly freshness: RateFreshness;
+}
+
+/** The latest stored rate, and whether Bank of Israel is where it came from. */
+async function latestStored(freshness: RateFreshness): Promise<UsdRateReading> {
+  const rate = await findLatestRate("USD", "ILS");
+  if (rate === null) return { rate, fromBoi: false, freshness };
+  const rows = await query<{ source: string | null }>(
+    `select source from fx_rates where base = 'USD' and quote = 'ILS' and as_of = $1::date`,
+    [dateKey(dateOf(rate.asOf))],
+  );
+  return { rate, fromBoi: rows[0]?.source === "boi", freshness };
 }
 
 async function hasBoiRateFor(day: CalendarDate): Promise<boolean> {
@@ -58,7 +71,7 @@ async function fetchBoiText(from: CalendarDate, to: CalendarDate): Promise<strin
 export async function readUsdRate(now: Date = new Date()): Promise<UsdRateReading> {
   const today = dateOf(now);
   if (await hasBoiRateFor(today)) {
-    return { rate: await findLatestRate("USD", "ILS"), freshness: { kind: "stored" } };
+    return latestStored({ kind: "stored" });
   }
 
   try {
@@ -74,16 +87,8 @@ export async function readUsdRate(now: Date = new Date()): Promise<UsdRateReadin
         [observation.rate, dateKey(observation.on)],
       );
     }
-    return { rate: await findLatestRate("USD", "ILS"), freshness: { kind: "fetched" } };
+    return latestStored({ kind: "fetched" });
   } catch (error) {
-    return {
-      rate: await findLatestRate("USD", "ILS"),
-      freshness: { kind: "failed", reason: error instanceof Error ? error.message : String(error) },
-    };
+    return latestStored({ kind: "failed", reason: error instanceof Error ? error.message : String(error) });
   }
-}
-
-/** Whether a stored rate is dated today. */
-export function isRateForToday(rate: DatedRate, now: Date = new Date()): boolean {
-  return datesEqual(dateOf(rate.asOf), dateOf(now));
 }
