@@ -45,15 +45,34 @@ _Avoid_: shared category, common category, combined category
 The rule that routes a Personal Category into a Household Category. Many Personal
 Categories may be assigned to one Household Category; a Personal Category is assigned to
 at most one Household Category.
-_Avoid_: mapping, מיפוי (reserved for the net-worth snapshot — see below)
+_Avoid_: mapping, מיפוי (reserved for **Where Is The Money** — see below)
 
 ### Net worth
 
-**Snapshot** (מיפוי):
-A complete, dated restatement of every Account — every row current as of the Snapshot date,
-taken whenever the household chooses (weekly, monthly, no fixed cadence). It answers "where
-is our money and how much of it", not "what are we worth".
-_Avoid_: mapping of categories, balance sheet, net worth
+**Where Is The Money** (מיפוי):
+A dashboard of where the household's money sits right now and how much is in each place —
+every Account with its current balance, typed in by hand, and every dollar figure shown in
+shekels too. It answers "where is our money and how much of it", not "what are we worth".
+Updating it means changing a balance; there is no separate act of "taking" anything.
+Every line is a typed amount except two kinds, which arrive ready-made and are not computed
+on מיפוי. RSU is two lines supplied by the RSU page — Qualified Shares and
+Unqualified Shares, which differ in the tax a sale would pay — and the RSU page's vests
+and sales are its Contributions. A Project's line is its **Total Cost** (עלות
+כוללת): one figure covering closing, renovation and everything else that went into the
+property — until a Valuation is stated, after which the line reads the latest Valuation
+with its source beside it (ADR 0005), and the gap to Total Cost is the property's return.
+Opening the Project shows its Total Cost and Funding Legs; what the Legs brought beyond the
+Total Cost sits in the Company's bank account and is counted there, never twice.
+An Account's Positions are shown only when it is opened. Earmarks and side-by-side
+comparison are not part of מיפוי, and Value Basis appears only as a Valuation's source.
+Dollar figures read in shekels at Bank of Israel's שער יציג, fetched daily — the one figure
+on מיפוי nobody types. Every balance change is kept with its date, silently: the household never sees or
+manages the history, but it is what answers "are we on course" — net worth over time,
+and returns.
+It reads four ways: the whole, by currency (₪ / $), by Bucket, and by Asset Class —
+the last with or without the פנסיוני Bucket.
+_Avoid_: snapshot, צילום (the earlier implementation's word, which the household found
+opaque), mapping of categories, balance sheet, net worth
 
 **Value Basis** (בסיס השווי):
 How an Account's value was arrived at: שווי שוק (an exact market figure), עלות (what was
@@ -63,9 +82,15 @@ stated about it — a re-appraisal is שווי שוק, a sponsor's own report of
 _Avoid_: valuation method, source
 
 **Funding Leg** (רגל מימון):
-One source that funded a project, in the currency it was actually paid in — e.g. CGM 1 was
-funded by 109,800₪ and by $69,000 of Apple RSU. A project's cost is the sum of its Funding
-Legs, so an ILS leg stays at its shekel cost while a USD leg converts at the live rate.
+One source that funded a project, in the currency the money started in. Every purchase so
+far has had the same two:
+- **converted shekels** — shekels from Israeli accounts, converted to dollars. Its shekel
+  cost is fixed forever: CGM 1's 109,800₪ at 3.14 became $35,000.
+- **dollars from the start** — Eden's Apple RSU, sold. It never was shekels, so it has no
+  shekel cost; in shekels it is worth whatever the dollar is worth today. CGM 1's $69,000.
+A project's capital is $104,000. What it took in shekels is 109,800₪ plus $69,000 at
+today's rate — at a dollar of 10, 799,800₪. The sheet's 3.29 beside the RSU leg is the
+day's rate, not a cost, and nothing reads it.
 _Avoid_: source, contribution, tranche
 
 **Currency Exposure** (חשיפה למט"ח):
@@ -75,16 +100,42 @@ thirds of the money began as shekels.
 _Avoid_: FX exposure (English), dollar exposure
 
 **Annual Review** (סיכום שנתי):
-A frozen, cross-feature record of where a year ended — the מאזן bottom line, the closing
-Snapshot, project positions, RSU position. Unlike a Snapshot it spans every feature, and
+A frozen, cross-feature record of where a year ended — the מאזן bottom line, מיפוי as the
+year closed, project positions, RSU position. Unlike מיפוי it spans every feature, and
 unlike the ledger it does not change once written.
 _Avoid_: yearly snapshot, archive, year close
 
 **Account** (חשבון):
 A single place value is held — a bank account, a money-market fund, a pension, a brokerage
-holding, an RSU position, or a stake in a real-estate project. Every Account belongs to a
-Person and carries a native currency.
+holding, an RSU position, or a stake in a real-estate project. Every Account carries a
+native currency. All of it is the Household's: no Account is owned by one Person.
 _Avoid_: asset, holding, position
+
+**Bucket** (קבוצה):
+What an Account is *for*: נזילות (bank accounts — the עו"ש, the Companies' Mercury
+accounts included), השקעות (money put to work), or פנסיוני (pension and קרן השתלמות,
+locked until retirement or term). Every Account is in exactly one.
+_Avoid_: category (taken by Personal Category), type, נדל"ן as a Bucket
+
+**Asset Class** (אפיק):
+What an Account's money is actually *in*: מזומן, שוק ההון, or נדל"ן. Independent of
+Bucket — a pension is פנסיוני by Bucket and שוק ההון by Asset Class, because its tracks
+hold the S&P 500. Splits by Asset Class can be read with or without the פנסיוני Bucket.
+_Avoid_: asset type, allocation
+
+**Contribution** (הפקדה):
+Money put into an Account from outside it, as opposed to growth inside it. A pension's or
+a קרן השתלמות's is a standing monthly amount, typed once and assumed until changed — it
+comes out of gross salary and never appears in the מאזן. Elsewhere a Contribution is
+noted, optionally, beside the balance update it explains. Return is the balance change
+less Contributions.
+_Avoid_: deposit, inflow, funding (taken by Funding Leg)
+
+**Account Holder** (על שם):
+The Person a personal account is in the name of and who looks after it — a bank account,
+a pension, a קרן השתלמות. It is a label, never a split: nothing on מיפוי is
+divided between the two People. Company accounts and Projects have no Account Holder.
+_Avoid_: owner, belongs to
 
 **Entry** (רישום):
 One amount for one Personal Category in one calendar month. This is the atomic record of
@@ -94,11 +145,25 @@ _Avoid_: row, cell, record, line item
 
 ### Projects and holdings
 
+**Company** (חברה):
+A US LLC the household owns, with its own bank account at Mercury. CGM ALPHA holds the
+North Dallas homes (CGM 1, CGM 2); CGM BETA buys and sells land. A Company's bank account
+is an Account on מיפוי — Bucket נזילות, Asset Class נדל"ן: it is a bank account,
+and the money in it is the Companies' real-estate money (ALPHA's reserves and rent,
+BETA's land money). It is separate from the Projects a Company holds.
+_Avoid_: LLC alone, entity, business
+
 **Project** (פרוייקט):
 A closed Pot of capital with a name and a purpose — CGM 1, CGM 2, Meteor 6. Its Funding
 Legs fill it, its Expenses drain it, and `יתרה = legs − expenses`. Expenses are always paid
 *out of* the Pot, never added to it; putting more money in means adding a Funding Leg.
 _Avoid_: investment, deal, asset
+
+**Total Cost** (עלות כוללת):
+Everything that went into a Project's property — closing, renovation and the rest — as one
+figure typed on the Project. It is what מיפוי shows for a Project until a Valuation is
+stated. It is not derived from the Pot's Expenses.
+_Avoid_: purchase price (only part of it), cost basis
 
 **Pot** (קופה):
 The capital inside one Project, in the one currency that Project is run in. It has a
@@ -124,8 +189,13 @@ sets the effective rate, and profit the Project made is neither.
 _Avoid_: income, return, profit, dividend
 
 **Position** (החזקה):
-What an Account is invested in — `1159235 ACWI`, `1209220 FTSE`. Answers "what did we buy".
-Positions move with the market and nothing is wrong when they do.
+What an Account is invested in — `1159235 ACWI`, `1209220 FTSE` — and how much of the
+Account sits in it, in the Account's currency. Answers "what did we buy, and how much is in
+each". An Account with Positions has no balance of its own: its balance is the sum of its
+Positions, so updating it means updating them. An Account without Positions is updated
+by its balance. Uninvested cash inside such an Account is one more Position, "מזומן".
+Asset Class belongs to the Account, never to a Position. Positions move with the market
+and nothing is wrong when they do.
 _Avoid_: holding, allocation, asset
 
 **Earmark** (ייעוד):
@@ -174,7 +244,8 @@ _Avoid_: before, immature, unvested (unvested is a different thing entirely)
 - A **Household Category** is the sum of one or more **Personal Categories**, via **Category Assignment**
 - Creating a **Personal Category** always creates or joins a **Household Category** — none is ever unassigned
 - An **Entry** belongs to exactly one **Personal Category** and one calendar month
-- A **Snapshot** captures the balance of every **Account** at one moment in time
+- מיפוי shows the current balance of every **Account**
+- A personal **Account** has one **Account Holder**; a **Company**'s account and a **Project** have none
 - An **Annual Review** freezes one year's unrecomputable facts; its מאזן figures stay live
 
 ## Example dialogue
@@ -187,7 +258,12 @@ _Avoid_: before, immature, unvested (unvested is a different thing entirely)
 ## Flagged ambiguities
 
 - **מיפוי** was used for both the net-worth snapshot and category-to-category routing.
-  Resolved: מיפוי means **Snapshot** only; category routing is **שיוך קטגוריות**.
+  Resolved: מיפוי means **Where Is The Money** only; category routing is **שיוך קטגוריות**.
+- **מיפוי** was first built as a history of dated "צילומים" that had to be taken and then
+  filled in. Resolved (2026-12-04): the household could not use it. מיפוי is a dashboard
+  of current balances, entered by hand — not pulled from RiseUp. Its history starts on the
+  day the first balances are typed; older history from the household's sheet is a later,
+  separate import.
 - The per-Person columns in the sheet mix "whose expense" with "whose account paid".
   Resolved: a **Personal Category** records spending attributed to that **Person**;
   which Account the money physically left from is a separate concern.
@@ -195,9 +271,15 @@ _Avoid_: before, immature, unvested (unvested is a different thing entirely)
   `העברות EPP` and Yuval's `אוכל APPLE` are the same real-world spend under two names —
   the canonical example of two **Personal Categories** sharing one **Household Category**.
 - There is no transfer concept. Money moved into savings or projects is not recorded in
-  the מאזן at all; it appears as growth in the **Snapshot**.
-- CGM 2 is $82,000 converted but not yet invested. Flagged as arguably נזילות; the
-  household decided it stays under נדל"ן. Allocation percentages read accordingly.
+  the מאזן at all; it appears as balances moving on מיפוי.
+- A Project's Pot and Expenses and its Total Cost could disagree. Resolved for now
+  (2026-12-04): מיפוי uses Total Cost alone and ignores the Pot; whether the Pot stays at
+  all is set aside.
+- CGM 2 was once $82,000 converted but not yet invested. Resolved (2026-12-04): both
+  North Dallas homes have been bought; CGM 2 is a Project like CGM 1.
+- Whether the 24 months behind Qualified/Unqualified run from grant (as the RSU code has
+  it) or from vest (as the household said) is open, and belongs to the RSU page.
+  מיפוי only labels its two RSU lines "עברו שנתיים" / "טרם עברו שנתיים".
 - The exact share counts behind Qualified/Unqualified need checking against the live
   formula (`RSU_Grants!M50`) — the markdown export loses cell references, and the two
   blocks appear to be priced differently.
