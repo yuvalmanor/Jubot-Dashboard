@@ -185,7 +185,9 @@ This phase completes what the page holds.
 - **RSU:**
   - Two lines arrive from the RSU page: "עברו שנתיים" and "טרם עברו שנתיים". Each is the
     USD value of Qualified or Unqualified shares at the latest recorded share price.
-  - They are available for the current date only.
+  - They are available for the current date only. (Phase 39, decided 2026-12-05: the
+    history reads a past date's RSU as the shares held then at the latest vest or sale
+    price recorded by then.)
   - The 24-month rule is the RSU page's own business and is not changed here.
 - **Shared rule:** all three are lines like any other to Map View, so they count in every
   total and every split.

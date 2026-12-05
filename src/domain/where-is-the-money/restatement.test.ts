@@ -212,6 +212,35 @@ describe("Projects in a restatement", () => {
   });
 });
 
+describe("Projects and RSU naming the same Account", () => {
+  const shared = "account-shared";
+  const one = buildProject("p1", { name: "CGM 1", currency: "USD", accountId: shared, startedOn: day(1, 1) });
+  const two = buildProject("p2", { name: "CGM 2", currency: "USD", accountId: shared, startedOn: day(1, 1) });
+  const grant = buildGrant("g", { personId: "eden", reference: "RSU", grantedOn: day(1, 1, 2022), totalShares: 10 });
+  const vest = buildVest(
+    "v",
+    { grantId: "g", vestedOn: day(2, 1), shares: 10, priceAtVest: sharePriceFromMajorUnits(100, "USD") },
+    grant,
+  );
+
+  it("each read under their own id, so nothing collides and nothing is lost", () => {
+    const from = sources({
+      projects: [one, two],
+      totalCosts: new Map([
+        ["p1", USD(100)],
+        ["p2", USD(200)],
+      ]),
+      rsu: { grants: [grant], vests: [vest], sales: [] },
+      rsuAccountId: shared,
+    });
+    const snapshot = restateOn(from, day(6, 1));
+    expect(snapshot.lines.map((line) => line.accountId).sort()).toEqual([shared, "project:p1", "project:p2"]);
+    expect(findLine(snapshot, shared)?.balance).toEqual(USD(1_000));
+    const ids = restatedAccounts(from, day(6, 1)).map((account) => account.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
 describe("RSU in a restatement", () => {
   const grant = buildGrant("g", { personId: "eden", reference: "RSU-2022", grantedOn: day(9, 15, 2022), totalShares: 100 });
   const v1 = buildVest(

@@ -73,9 +73,17 @@ export interface RestatementSources {
 /** The id RSU reads under when no Account was named for it. */
 export const RSU_RESTATEMENT_ID = "rsu";
 
-/** The id a Project reads under when it names no Account. */
-export function projectRestatementId(project: Project): string {
-  return project.accountId ?? `project:${project.id}`;
+/**
+ * The id a Project reads under: the Account it names, so the settings that name
+ * that Account keep finding it — unless the RSU line or another Project names the
+ * same Account, in which case each reads under its own id rather than one line
+ * being lost or two colliding. Nothing in the schema makes the named Account unique.
+ */
+export function projectRestatementId(sources: RestatementSources, project: Project): string {
+  const own = `project:${project.id}`;
+  if (project.accountId === null || project.accountId === sources.rsuAccountId) return own;
+  const sharing = sources.projects.filter((other) => other.accountId === project.accountId);
+  return sharing.length === 1 ? project.accountId : own;
 }
 
 // --- the price RSU reads at on a date ------------------------------------------
@@ -147,7 +155,7 @@ export function restatedAccounts(sources: RestatementSources, asOf: CalendarDate
 
   for (const project of sources.projects) {
     accounts.push(
-      buildAccount(projectRestatementId(project), {
+      buildAccount(projectRestatementId(sources, project), {
         personId: null,
         name: project.name,
         currency: project.currency,
@@ -208,12 +216,12 @@ export function restateOn(sources: RestatementSources, on: CalendarDate): Snapsh
     if (compareDates(project.startedOn, on) > 0) continue;
     const valuation = latestValuation(sources.valuations, project.id, on);
     if (valuation !== null) {
-      lines.push(lineOf(projectRestatementId(project), valuation.amount, valuation.statedOn, on));
+      lines.push(lineOf(projectRestatementId(sources, project), valuation.amount, valuation.statedOn, on));
       continue;
     }
     const totalCost = sources.totalCosts.get(project.id);
     if (totalCost !== undefined) {
-      lines.push(lineOf(projectRestatementId(project), totalCost, project.startedOn, on));
+      lines.push(lineOf(projectRestatementId(sources, project), totalCost, project.startedOn, on));
     }
   }
 

@@ -28,6 +28,10 @@ the date it was typed — so a dollar balance left alone still shows the dollar 
 The two RSU lines are typed by nobody, so "latest balance on or before the date" has
 nothing to read for them; how the RSU page supplies a past date's figures (the old model
 held the share price on each snapshot) is open, and belongs to the RSU work.
+*Decided 2026-12-05:* for the history (שווי נטו, the Annual Review, the reconciliation) a
+past date reads RSU as the shares the RSU page's position held on that date at the latest
+vest or sale price recorded on or before it, so today's RSU lines do not arrive as a jump.
+מיפוי's own page still shows RSU for today only.
 
 Returns need Contributions — a standing monthly amount for pension and קרן השתלמות, the
 RSU page's vests and sales, and an optional note beside other updates — because a balance
