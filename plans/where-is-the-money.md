@@ -225,7 +225,7 @@ The page can now tell money put in apart from money earned.
 - **Contributions:**
   - Pension and קרן השתלמות Accounts carry a standing monthly Contribution. It is asked
     for when the Account is added, and can be changed later from an effective date.
-  - Any other update can optionally note "מזה הפקדה".
+  - Any other update can optionally note a "הפקדה" — how much of it was money put in.
   - The RSU page's vests and sales count as Contributions to the RSU lines.
 - **Returns view:** pick two dates and see, per Account, per Asset Class and in total:
   - the change in balance;
@@ -245,7 +245,7 @@ The page can now tell money put in apart from money earned.
       All of this is covered by tests.
 - [x] Adding a pension Account asks for its monthly Contribution, and changing it takes
       effect from the date given.
-- [x] An update with "מזה הפקדה" stores the Contribution beside the balance.
+- [x] An update with a "הפקדה" stores the Contribution beside the balance.
 - [x] Verified in the browser: a pension with a standing Contribution shows a return below
       its raw growth.
 

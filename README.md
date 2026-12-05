@@ -548,7 +548,7 @@ before the change still reads the old amount. One deposit falls each month, on t
 month the first amount took effect. Each deposit is the amount in force that day, so a change
 on another day alters the next deposit and never adds a second one. A range counts the
 deposits whose day falls inside it, whole.
-Any other balance can note "מזה הפקדה" beside it in the editor
+Any other balance can note a "הפקדה" beside it in the editor
 (`account_balances.contribution_minor`). Retyping today's balance keeps the noted amount,
 because the editor fills it in. An Account updated through Positions has no row of its own
 to note one on.

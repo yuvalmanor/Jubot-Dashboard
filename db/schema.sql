@@ -358,7 +358,7 @@ create table if not exists account_balances (
 );
 
 comment on column account_balances.contribution_minor is
-  'מזה הפקדה — how much of this update was money put in, in the balance''s currency. '
+  'הפקדה — how much of this update was money put in, in the balance''s currency. '
   'Null when nothing was noted.';
 
 -- A complete dated restatement of every Account. `taken_on` is unique so "the

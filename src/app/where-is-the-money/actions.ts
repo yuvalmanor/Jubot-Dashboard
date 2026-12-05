@@ -104,7 +104,7 @@ export async function updateBalance(form: FormData): Promise<BalanceSaveResult> 
     const amount = parseMoneyInput(readText(form, "amount"), account.currency);
     if (amount === null) return { ok: false, message: "יש להקליד סכום. יתרה ריקה אינה אפס." };
 
-    // מזה הפקדה — optional. Empty is "nothing noted", never zero.
+    // הפקדה — optional. Empty is "nothing noted", never zero.
     let contribution: Money | null = null;
     try {
       contribution = parseMoneyInput(readText(form, "contribution"), account.currency);

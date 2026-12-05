@@ -12,7 +12,7 @@ import { type BalanceSaveResult, updateBalance } from "./actions";
  * The write is a server action that answers instead of redirecting, so a figure it
  * refuses keeps the field open with the reason under it.
  *
- * An Account's balance can also note "מזה הפקדה" — how much of the change was money
+ * An Account's balance can also note a "הפקדה" — how much of the change was money
  * put in. It is optional and empty by default; Enter in either field saves both.
  */
 export function BalanceEditor({
@@ -40,7 +40,7 @@ export function BalanceEditor({
   /** What the figure is, for the field's label: `היתרה`, `הסכום`, `העלות הכוללת`. */
   what?: string;
   /**
-   * Offer "מזה הפקדה" beside the figure: the Contribution already noted today, as a
+   * Offer "הפקדה" beside the figure: the Contribution already noted today, as a
    * plain decimal, or empty. Left undefined, the field is not offered.
    */
   contribution?: string;
@@ -107,7 +107,7 @@ export function BalanceEditor({
       />
       {contribution === undefined ? null : (
         <label className="flex items-center gap-2 text-xs text-stone-600">
-          מזה הפקדה
+          הפקדה
           <input
             name="contribution"
             type="text"
@@ -115,7 +115,7 @@ export function BalanceEditor({
             dir="ltr"
             autoComplete="off"
             placeholder="לא חובה"
-            aria-label={`מזה הפקדה — ${label}`}
+            aria-label={`הפקדה — ${label}`}
             defaultValue={contribution}
             disabled={saving}
             onKeyDown={escapeCloses}
