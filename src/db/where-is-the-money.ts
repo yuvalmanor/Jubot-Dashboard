@@ -9,6 +9,13 @@ import {
   isBucket,
 } from "@/domain/where-is-the-money/account";
 import type { BalanceUpdate } from "@/domain/where-is-the-money/balance-history";
+import {
+  type MapPosition,
+  type PositionUpdate,
+  buildMapPosition,
+} from "@/domain/where-is-the-money/position";
+import type { Money } from "@/domain/money/money";
+import type { Project } from "@/domain/projects/projects";
 import { type CalendarDate, dateKey, parseDateKey } from "@/domain/time/calendar-date";
 
 import { query, withTransaction } from "./client";
@@ -187,5 +194,121 @@ export async function setMapAccountAssetClass(account: MapAccount, assetClass: A
 /** Close an Account. The row and every balance beneath it stay. */
 export async function closeMapAccount(id: string, on: CalendarDate): Promise<void> {
   await query(`update accounts set closed_on = $2::date where id = $1`, [id, dateKey(on)]);
+}
+
+// --- Positions --------------------------------------------------------------------
+
+interface MapPositionRow extends Record<string, unknown> {
+  id: string;
+  account_id: string;
+  security_id: string | null;
+  name: string;
+  closed_on: string | null;
+}
+
+function toMapPosition(row: MapPositionRow): MapPosition {
+  return buildMapPosition(row.id, {
+    accountId: row.account_id,
+    name: row.name,
+    securityId: row.security_id,
+    closedOn: row.closed_on === null ? null : parseDateKey(row.closed_on),
+  });
+}
+
+const POSITION_COLUMNS = `id, account_id, security_id, name, to_char(closed_on, 'YYYY-MM-DD') as closed_on`;
+
+/** Every Position, removed ones included: their amounts are part of the past. */
+export async function loadMapPositions(): Promise<readonly MapPosition[]> {
+  const rows = await query<MapPositionRow>(`select ${POSITION_COLUMNS} from positions`);
+  return rows.map(toMapPosition);
+}
+
+export async function findMapPosition(id: string): Promise<MapPosition | null> {
+  const rows = await query<MapPositionRow>(`select ${POSITION_COLUMNS} from positions where id = $1`, [id]);
+  const row = rows[0];
+  return row === undefined ? null : toMapPosition(row);
+}
+
+interface PositionBalanceRow extends Record<string, unknown> {
+  position_id: string;
+  on: string;
+  amount_minor: string;
+  currency: string;
+}
+
+/** Every Position amount, in its Account's currency — which is where the currency is kept. */
+export async function loadPositionBalances(): Promise<readonly PositionUpdate[]> {
+  const rows = await query<PositionBalanceRow>(
+    `select b.position_id, to_char(b."on", 'YYYY-MM-DD') as "on",
+            b.amount_minor::text as amount_minor, a.currency
+       from position_balances b
+       join positions p on p.id = b.position_id
+       join accounts  a on a.id = p.account_id`,
+  );
+  return rows.map((row) => {
+    const what = `Position ${row.position_id}@${row.on}`;
+    if (!isCurrency(row.currency)) throw new MalformedMapRowError(what, `currency ${row.currency}`);
+    return {
+      positionId: row.position_id,
+      on: parseDateKey(row.on),
+      amount: money(minor(row.amount_minor, what), row.currency),
+    };
+  });
+}
+
+const UPSERT_POSITION_BALANCE = `
+  insert into position_balances (position_id, "on", amount_minor)
+  values ($1, $2::date, $3)
+  on conflict (position_id, "on") do update set amount_minor = excluded.amount_minor`;
+
+function positionBalanceValues(update: PositionUpdate): unknown[] {
+  return [update.positionId, dateKey(update.on), update.amount.minorUnits];
+}
+
+/** Write a day's amount for a Position. A second update on the same day replaces the first. */
+export async function savePositionBalance(update: PositionUpdate): Promise<void> {
+  await query(UPSERT_POSITION_BALANCE, positionBalanceValues(update));
+}
+
+/** A Position and its first amount arrive together or not at all. */
+export async function insertMapPosition(position: MapPosition, opening: PositionUpdate): Promise<void> {
+  await withTransaction(async (run) => {
+    await run(`insert into positions (id, account_id, security_id, name) values ($1, $2, $3, $4)`, [
+      position.id,
+      position.accountId,
+      position.securityId,
+      position.name,
+    ]);
+    await run(UPSERT_POSITION_BALANCE, positionBalanceValues(opening));
+  });
+}
+
+/** Remove a Position from its Account. The row and its amounts stay. */
+export async function closeMapPosition(id: string, on: CalendarDate): Promise<void> {
+  await query(`update positions set closed_on = $2::date where id = $1`, [id, dateKey(on)]);
+}
+
+// --- a Project's Total Cost ---------------------------------------------------------
+
+interface TotalCostRow extends Record<string, unknown> {
+  id: string;
+  total_cost_minor: string | null;
+}
+
+/** Each Project's typed Total Cost, in its own currency. A Project with none is absent. */
+export async function loadProjectTotalCosts(projects: readonly Project[]): Promise<ReadonlyMap<string, Money>> {
+  const rows = await query<TotalCostRow>(`select id, total_cost_minor::text as total_cost_minor from projects`);
+  const costs = new Map<string, Money>();
+  for (const row of rows) {
+    if (row.total_cost_minor === null) continue;
+    const project = projects.find((candidate) => candidate.id === row.id);
+    if (project === undefined) continue;
+    costs.set(row.id, money(minor(row.total_cost_minor, `Project ${row.id}`), project.currency));
+  }
+  return costs;
+}
+
+export async function saveProjectTotalCost(projectId: string, amount: Money): Promise<void> {
+  await query(`update projects set total_cost_minor = $2 where id = $1`, [projectId, amount.minorUnits]);
 }
 

@@ -717,6 +717,40 @@ comment on column deal_terms.target_return_bp is
   'The stated target return in whole basis points — 1800 is 18%. A promise, never a measurement.';
 
 -- --------------------------------------------------------------------------
+-- Where Is The Money (מיפוי) — Positions with amounts, and a Project's Total Cost.
+-- Every statement below is an idempotent addition.
+-- --------------------------------------------------------------------------
+
+-- A Position now carries dated amounts. An Account with Positions has no balance
+-- of its own: its balance on a date is the sum of its Positions' latest amounts on
+-- or before it. The currency is the Account's, so it is not repeated here.
+-- One row per Position per day: a second update on the same day replaces the first.
+create table if not exists position_balances (
+  position_id  uuid   not null references positions (id),
+  "on"         date   not null,
+  amount_minor bigint not null,
+  primary key (position_id, "on")
+);
+
+-- Removing a Position is a lifespan, never a delete, exactly as closing an Account
+-- is: its past amounts are part of the Account's past balances.
+alter table positions add column if not exists closed_on date;
+
+comment on column positions.closed_on is
+  'The day the Position was removed from its Account; from that day it holds nothing. '
+  'Its amounts before then stay, and still count on the dates before it.';
+
+-- עלות כוללת — everything that went into a Project's property as one typed figure,
+-- in the Project's own currency. What מיפוי shows for the Project until a Valuation
+-- is stated. Not derived from the Pot's Expenses, and nothing derives it.
+alter table projects add column if not exists total_cost_minor bigint
+  check (total_cost_minor >= 0);
+
+comment on column projects.total_cost_minor is
+  'עלות כוללת — closing, renovation and the rest, in the Project''s currency. Null '
+  'until typed.';
+
+-- --------------------------------------------------------------------------
 -- מחשבון RSU
 -- --------------------------------------------------------------------------
 

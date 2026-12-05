@@ -71,10 +71,13 @@ function toEarmark(row: EarmarkRow): Earmark {
   });
 }
 
-/** Every position. Which account each belongs to is the domain's question to answer. */
+/**
+ * Every position still held. Which account each belongs to is the domain's
+ * question to answer. One removed on מיפוי is gone from here too.
+ */
 export async function loadPositions(): Promise<readonly Position[]> {
   const rows = await query<PositionRow>(
-    `select id, account_id, security_id, name from positions`,
+    `select id, account_id, security_id, name from positions where closed_on is null`,
   );
   return rows.map(toPosition);
 }
@@ -88,12 +91,22 @@ export async function insertPosition(id: string, definition: PositionDefinition)
 }
 
 /**
- * Remove a position. Unlike an earmark this is a delete rather than a lifespan:
- * a position is a statement of what an account holds now, nothing dated is
- * recorded against it, and no past reading changes when one goes.
+ * Remove a position. One with no amounts stated against it is deleted, since no
+ * past reading changes when it goes. One that מיפוי has stated amounts for is part
+ * of its Account's past balances, so it is closed today instead and those stay.
  */
 export async function deletePosition(id: string): Promise<void> {
-  await query(`delete from positions where id = $1`, [id]);
+  await query(
+    `update positions set closed_on = current_date
+      where id = $1 and closed_on is null
+        and exists (select 1 from position_balances where position_id = $1)`,
+    [id],
+  );
+  await query(
+    `delete from positions
+      where id = $1 and not exists (select 1 from position_balances where position_id = $1)`,
+    [id],
+  );
 }
 
 /**

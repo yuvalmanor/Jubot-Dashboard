@@ -522,6 +522,25 @@ Bucket and Asset Class are new columns on `accounts`. `category` is still writte
 from them by a trigger, so the old screens below keep reading every Account until they
 retire. They are still reachable but no longer linked from the home page.
 
+Three kinds of line are not typed as a balance:
+
+- **An Account with Positions** opens to show them, each with its own amount typed in place
+  (`position_balances`, keyed by Position and day, in the Account's currency). The Account's
+  balance is their sum and takes no balance of its own. Until any Position has an amount, the
+  Account's own earlier balance still reads. Removing a Position sets `positions.closed_on`:
+  it leaves the sum that day and its past amounts stay. The old `/accounts` page now does the
+  same for a Position that has amounts, and still deletes one that has none.
+- **A Project** (`line-sources.ts`) reads its latest Valuation with the source beside it, or
+  else its Total Cost (`projects.total_cost_minor`, typed in place on the line), or else `—`.
+  It never reads the Pot or the Funding Legs. Opening it shows the Legs: a converted leg at its
+  fixed shekel cost, a dollar leg with today's shekel value.
+- **RSU** is two lines, Qualified and Unqualified shares at the RSU page's latest recorded
+  price, read for today only.
+
+The Account a Project names (`projects.account_id`) and the RSU holding Account
+(`rsu.holding_account_id`) are left off מיפוי, because those lines now carry their value. They
+are not closed, so the old screens still read them.
+
 ## מיפוי
 
 `src/domain/snapshot` holds Accounts and Snapshots. An Account is *where* value is held —

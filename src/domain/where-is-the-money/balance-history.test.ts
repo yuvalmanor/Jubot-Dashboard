@@ -14,6 +14,14 @@ import {
   recordBalance,
   stalenessOf,
 } from "./balance-history";
+import {
+  type MapPosition,
+  type PositionUpdate,
+  PositionUpdateRefusedError,
+  buildMapPosition,
+  positionsOf,
+  recordPositionBalance,
+} from "./position";
 
 const pension: MapAccount = buildMapAccount("pension-eden", {
   name: "פנסיה — מגדל",
@@ -130,5 +138,86 @@ describe("staleness", () => {
     expect(agoLabel(126)).toBe("לפני 4 חודשים");
     expect(agoLabel(400)).toBe("לפני שנה");
     expect(agoLabel(1100)).toBe("לפני 3 שנים");
+  });
+});
+
+describe("an Account with Positions", () => {
+  const psagot: MapAccount = buildMapAccount("psagot", {
+    name: "פסגות",
+    currency: "ILS",
+    bucket: "investments",
+    assetClass: "capital_market",
+    holderId: "yuval",
+    openedOn: calendarDate(2026, 1, 1),
+  });
+  const acwi = buildMapPosition("acwi", { accountId: psagot.id, name: "ACWI", securityId: "1159235" });
+  const ftse = buildMapPosition("ftse", { accountId: psagot.id, name: "FTSE", securityId: "1209220" });
+  const cash = buildMapPosition("cash", { accountId: psagot.id, name: "מזומן" });
+  const positions: readonly MapPosition[] = [acwi, ftse, cash];
+
+  const amount = (positionId: string, on: CalendarDate, shekels: number): PositionUpdate => ({
+    positionId,
+    on,
+    amount: money(shekels * 100, "ILS"),
+  });
+  const updates: readonly PositionUpdate[] = [
+    amount("acwi", calendarDate(2026, 3, 1), 200_000),
+    amount("ftse", calendarDate(2026, 3, 1), 80_000),
+    amount("acwi", calendarDate(2026, 9, 1), 230_000),
+    amount("cash", calendarDate(2026, 9, 10), 4_321.5),
+    // Another Account's Position must never leak in.
+    amount("elsewhere", calendarDate(2026, 9, 1), 1),
+  ];
+  // What was typed for the Account itself before it had Positions.
+  const typed: readonly BalanceUpdate[] = [update(calendarDate(2026, 1, 15), 250_000, psagot.id)];
+
+  it("reads as the sum of its Positions' latest amounts, cash included", () => {
+    const reading = balanceOn(psagot, typed, calendarDate(2026, 12, 4), { positions, updates });
+    expect(reading?.amount).toEqual(money((230_000 + 80_000 + 4_321.5) * 100, "ILS"));
+    // Dated by its oldest part, so a Position nobody updated still greys the line.
+    expect(reading?.on).toEqual(calendarDate(2026, 3, 1));
+  });
+
+  it("sums each Position as it stood on a past date", () => {
+    const reading = balanceOn(psagot, typed, calendarDate(2026, 6, 30), { positions, updates });
+    expect(reading?.amount).toEqual(money((200_000 + 80_000) * 100, "ILS"));
+  });
+
+  it("still reads its own typed balance from before any Position had an amount", () => {
+    const reading = balanceOn(psagot, typed, calendarDate(2026, 2, 1), { positions, updates });
+    expect(reading).toEqual({ amount: money(250_000_00, "ILS"), on: calendarDate(2026, 1, 15) });
+  });
+
+  it("drops a removed Position from the day it was removed, and keeps it before", () => {
+    const removed = [acwi, { ...ftse, closedOn: calendarDate(2026, 10, 1) }, cash];
+    expect(balanceOn(psagot, typed, calendarDate(2026, 10, 1), { positions: removed, updates })?.amount).toEqual(
+      money((230_000 + 4_321.5) * 100, "ILS"),
+    );
+    expect(balanceOn(psagot, typed, calendarDate(2026, 9, 30), { positions: removed, updates })?.amount).toEqual(
+      money((230_000 + 80_000 + 4_321.5) * 100, "ILS"),
+    );
+    expect(positionsOf(removed, psagot.id).map((position) => position.name)).toEqual(["ACWI", "מזומן"]);
+  });
+
+  it("refuses a balance of its own: it is updated through its Positions", () => {
+    const today = calendarDate(2026, 12, 4);
+    expect(() => recordBalance(psagot, today, money(1, "ILS"), null, positions)).toThrow(BalanceUpdateRefusedError);
+    // Once every Position is removed it takes a balance again.
+    const allRemoved = positions.map((position) => ({ ...position, closedOn: today }));
+    expect(recordBalance(psagot, today, money(1, "ILS"), null, allRemoved).amount).toEqual(money(1, "ILS"));
+  });
+
+  it("records a Position's amount in the Account's currency, and refuses one it cannot hold", () => {
+    const today = calendarDate(2026, 12, 4);
+    expect(recordPositionBalance(psagot, acwi, today, money(240_000_00, "ILS"))).toEqual({
+      positionId: "acwi",
+      on: today,
+      amount: money(240_000_00, "ILS"),
+    });
+    expect(() => recordPositionBalance(psagot, acwi, today, money(1, "USD"))).toThrow(PositionUpdateRefusedError);
+    expect(() => recordPositionBalance(psagot, { ...acwi, closedOn: today }, today, money(1, "ILS"))).toThrow(
+      PositionUpdateRefusedError,
+    );
+    expect(() => recordPositionBalance(pension, acwi, today, money(1, "ILS"))).toThrow(PositionUpdateRefusedError);
   });
 });

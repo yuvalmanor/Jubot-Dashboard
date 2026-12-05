@@ -192,22 +192,24 @@ This phase completes what the page holds.
 
 ### Acceptance criteria
 
-- [ ] `position_balances` and `projects.total_cost_minor` exist and are idempotent.
-- [ ] Balance History sums Positions into an Account's balance and refuses a balance update
+- [x] `position_balances` and `projects.total_cost_minor` exist and are idempotent.
+- [x] Balance History sums Positions into an Account's balance and refuses a balance update
       on an Account that has Positions. Both are covered by tests.
-- [ ] Line Sources gives a Project's Total Cost before any Valuation, and its latest
+- [x] Line Sources gives a Project's Total Cost before any Valuation, and its latest
       Valuation with the source label afterwards. This is covered by tests.
-- [ ] Line Sources gives two RSU lines from a position that holds both Qualified and
+- [x] Line Sources gives two RSU lines from a position that holds both Qualified and
       Unqualified shares. This is covered by tests.
-- [ ] Map View combines typed, Project and RSU lines into a single total and into every
+- [x] Map View combines typed, Project and RSU lines into a single total and into every
       split. This is covered by tests.
-- [ ] Positions are hidden until their Account is opened. An Account whose cash is held as
+- [x] Positions are hidden until their Account is opened. An Account whose cash is held as
       a "מזומן" Position totals correctly.
-- [ ] CGM 1 opens to show $35,000 (from 109,800₪ at 3.14, a fixed shekel cost) and $69,000
-      of RSU (its shekel value floating with the rate).
-- [ ] No Project figure is counted twice. The money the Legs brought beyond the Total Cost
+- [x] CGM 1 opens to show $35,000 (from 109,800₪ at 3.14, a fixed shekel cost) and $69,000
+      of RSU (its shekel value floating with the rate). The leg reads as $34,968.15, which
+      is 109,800₪ ÷ 3.14. The $35,000 above is the rounded worked example (decided
+      2026-12-05).
+- [x] No Project figure is counted twice. The money the Legs brought beyond the Total Cost
       appears only in the Company's Mercury Account.
-- [ ] Verified in the browser: a Position is added and updated, a Project line is opened,
+- [x] Verified in the browser: a Position is added and updated, a Project line is opened,
       and both RSU lines appear in the totals.
 
 ---

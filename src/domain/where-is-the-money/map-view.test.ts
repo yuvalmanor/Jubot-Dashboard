@@ -99,3 +99,54 @@ describe("Map View", () => {
     expect(empty.lines).toEqual([]);
   });
 });
+
+describe("Map View over typed, Project and RSU lines", () => {
+  // The three sources together, as the page hands them in. Map View is not told
+  // which is which; each counts in every figure exactly once.
+  const PROJECT_LINES: readonly MapLine[] = [
+    { id: "project:cgm1", name: "CGM 1", bucket: "investments", assetClass: "real_estate", amount: USD(98_000) },
+    { id: "project:meteor", name: "Meteor 6", bucket: "investments", assetClass: "real_estate", amount: ILS(245_000) },
+  ];
+  const RSU_LINES: readonly MapLine[] = [
+    { id: "rsu:qualified", name: "RSU — עברו שנתיים", bucket: "investments", assetClass: "capital_market", amount: USD(10_020) },
+    { id: "rsu:unqualified", name: "RSU — טרם עברו שנתיים", bucket: "investments", assetClass: "capital_market", amount: USD(6_262.5) },
+  ];
+  const all = mapView([...LINES, ...PROJECT_LINES, ...RSU_LINES], RATE);
+  const typedOnly = mapView(LINES, RATE);
+
+  // 98,000 × 3.291 = 322,518; 10,020 × 3.291 = 32,975.82; 6,262.5 × 3.291 = 20,609.8875 → 20,609.89
+  const cgm1 = ILS(322_518);
+  const qualified = ILS(32_975.82);
+  const unqualified = ILS(20_609.89);
+
+  it("adds every Project and RSU line to the total", () => {
+    expect(all.total).toEqual(sum([typedOnly.total, cgm1, ILS(245_000), qualified, unqualified], "ILS"));
+  });
+
+  it("counts them under השקעות, and leaves the other Buckets as they were", () => {
+    expect(all.byBucket.investments).toEqual(sum([ILS(300_000), cgm1, ILS(245_000), qualified, unqualified], "ILS"));
+    expect(all.byBucket.liquid).toEqual(typedOnly.byBucket.liquid);
+    expect(all.byBucket.pension).toEqual(typedOnly.byBucket.pension);
+    expect(sum(BUCKETS.map((bucket) => all.byBucket[bucket]), "ILS")).toEqual(all.total);
+  });
+
+  it("counts the dollar ones in the $ share and the shekel one in the ₪ share", () => {
+    expect(all.byCurrency.USD.native).toEqual(USD(12_345.67 + 98_000 + 10_020 + 6_262.5));
+    expect(all.byCurrency.ILS.native).toEqual(add(typedOnly.byCurrency.ILS.native, ILS(245_000)));
+    expect(add(all.byCurrency.ILS.inShekels, all.byCurrency.USD.inShekels)).toEqual(all.total);
+  });
+
+  it("counts Projects as נדל\"ן and RSU as שוק ההון, with and without פנסיוני", () => {
+    for (const split of [all.assetClasses.withPension, all.assetClasses.withoutPension]) {
+      const before = split === all.assetClasses.withPension
+        ? typedOnly.assetClasses.withPension
+        : typedOnly.assetClasses.withoutPension;
+      expect(split.byAssetClass.real_estate).toEqual(sum([before.byAssetClass.real_estate, cgm1, ILS(245_000)], "ILS"));
+      expect(split.byAssetClass.capital_market).toEqual(
+        sum([before.byAssetClass.capital_market, qualified, unqualified], "ILS"),
+      );
+      expect(split.byAssetClass.cash).toEqual(before.byAssetClass.cash);
+    }
+    expect(all.assetClasses.withPension.total).toEqual(all.total);
+  });
+});

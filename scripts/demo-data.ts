@@ -106,6 +106,7 @@ const DOMAIN_TABLES = [
   "funding_legs",
   "projects",
   "earmarks",
+  "position_balances",
   "positions",
   "account_balances",
   "snapshot_lines",

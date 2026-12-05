@@ -12,12 +12,17 @@
  * - **A closed Account has no balance after it closed.** The record before stays.
  * - **An old figure looks old.** Every balance carries the day it was stated, and
  *   one 90 days old or more is stale.
+ * - **An Account with Positions is their sum.** Its balance on a date is the sum of
+ *   each Position's latest amount on or before it, and it takes no balance of its
+ *   own. Before any Position has an amount, what was typed for the Account itself
+ *   still reads, so the history from before its Positions is not lost.
  */
 
-import { type Money, isNegative } from "@/domain/money/money";
+import { type Money, add, isNegative } from "@/domain/money/money";
 import { type CalendarDate, compareDates, dateKey } from "@/domain/time/calendar-date";
 
 import type { MapAccount } from "./account";
+import { type MapPosition, type PositionUpdate, hasPositions, isPositionOpenOn } from "./position";
 
 /** One typed figure. `contribution` is how much of it was money put in, when noted. */
 export interface BalanceUpdate {
@@ -44,24 +49,82 @@ function isClosedBy(account: MapAccount, date: CalendarDate): boolean {
   return account.closedOn !== null && compareDates(date, account.closedOn) > 0;
 }
 
+/** An Account's Positions and their amounts, for the Accounts that have them. */
+export interface PositionHistory {
+  readonly positions: readonly MapPosition[];
+  readonly updates: readonly PositionUpdate[];
+}
+
+export const NO_POSITIONS: PositionHistory = { positions: [], updates: [] };
+
+function latestOf<T extends { readonly on: CalendarDate }>(
+  items: readonly T[],
+  date: CalendarDate,
+): T | null {
+  let latest: T | null = null;
+  for (const item of items) {
+    if (compareDates(item.on, date) > 0) continue;
+    if (latest === null || compareDates(item.on, latest.on) > 0) latest = item;
+  }
+  return latest;
+}
+
 /**
- * The Account's balance on a date: its latest update on or before it, or null when
- * there is none — never zero, because an Account nobody has stated a figure for is
- * not an empty one. A date after the Account closed has no balance at all.
+ * One Position's amount on a date: its latest on or before it, or null — never
+ * zero — when none had been stated by then, or once it was removed.
+ */
+export function positionBalanceOn(
+  position: MapPosition,
+  updates: readonly PositionUpdate[],
+  date: CalendarDate,
+): DatedBalance | null {
+  if (!isPositionOpenOn(position, date)) return null;
+  const latest = latestOf(
+    updates.filter((update) => update.positionId === position.id),
+    date,
+  );
+  return latest === null ? null : { amount: latest.amount, on: latest.on };
+}
+
+/**
+ * The sum of the Account's Positions on a date, or null when none of them had an
+ * amount by then. It is dated by its *oldest* part: the Account is only as fresh
+ * as the Position updated longest ago, so that is what greys it.
+ */
+function sumOfPositions(account: MapAccount, history: PositionHistory, date: CalendarDate): DatedBalance | null {
+  let total: Money | null = null;
+  let oldest: CalendarDate | null = null;
+  for (const position of history.positions) {
+    if (position.accountId !== account.id) continue;
+    const latest = positionBalanceOn(position, history.updates, date);
+    if (latest === null) continue;
+    total = total === null ? latest.amount : add(total, latest.amount);
+    if (oldest === null || compareDates(latest.on, oldest) < 0) oldest = latest.on;
+  }
+  return total === null || oldest === null ? null : { amount: total, on: oldest };
+}
+
+/**
+ * The Account's balance on a date: the sum of its Positions when they have amounts
+ * by then, otherwise its own latest update on or before it, or null when there is
+ * none — never zero, because an Account nobody has stated a figure for is not an
+ * empty one. A date after the Account closed has no balance at all.
  */
 export function balanceOn(
   account: MapAccount,
   updates: readonly BalanceUpdate[],
   date: CalendarDate,
+  positions: PositionHistory = NO_POSITIONS,
 ): DatedBalance | null {
   if (isClosedBy(account, date)) return null;
 
-  let latest: BalanceUpdate | null = null;
-  for (const update of updates) {
-    if (update.accountId !== account.id) continue;
-    if (compareDates(update.on, date) > 0) continue;
-    if (latest === null || compareDates(update.on, latest.on) > 0) latest = update;
-  }
+  const fromPositions = sumOfPositions(account, positions, date);
+  if (fromPositions !== null) return fromPositions;
+
+  const latest = latestOf(
+    updates.filter((update) => update.accountId === account.id),
+    date,
+  );
   return latest === null ? null : { amount: latest.amount, on: latest.on };
 }
 
@@ -69,14 +132,21 @@ export function balanceOn(
  * Validate a typed figure and date it. The day is the caller's clock — today, on
  * the page — and is never typed. A second update on the same day replaces the
  * first, which is the storage's rule; this decides only whether the figure may be
- * recorded at all.
+ * recorded at all. An Account with Positions is refused: it is updated through
+ * them, so that the same money is never typed twice.
  */
 export function recordBalance(
   account: MapAccount,
   on: CalendarDate,
   amount: Money,
   contribution: Money | null = null,
+  positions: readonly MapPosition[] = [],
 ): BalanceUpdate {
+  if (hasPositions(account, positions)) {
+    throw new BalanceUpdateRefusedError(
+      `${account.name} is updated through its Positions; its balance is their sum`,
+    );
+  }
   if (amount.currency !== account.currency) {
     throw new BalanceUpdateRefusedError(
       `${account.name} is held in ${account.currency}; a balance in ${amount.currency} cannot be recorded against it`,

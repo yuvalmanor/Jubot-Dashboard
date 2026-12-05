@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 
-import { updateBalance } from "./actions";
+import { type BalanceSaveResult, updateBalance } from "./actions";
 
 /**
  * A balance, opened where it sits. Click the figure, type, Enter saves and Escape
@@ -17,15 +17,26 @@ export function BalanceEditor({
   label,
   defaultValue,
   children,
+  action = updateBalance,
+  fields,
+  what = "היתרה",
 }: {
-  accountId: string;
+  /** The Account whose balance this is; ignored when `fields` names something else. */
+  accountId?: string;
   /** The account's name, so the opened field says whose balance it is. */
   label: string;
   /** The current balance as a plain decimal, or empty when none was ever typed. */
   defaultValue: string;
   /** The figure as the line draws it. */
   children: React.ReactNode;
+  /** The write — an Account's balance by default, or a Position's amount, or a Total Cost. */
+  action?: (form: FormData) => Promise<BalanceSaveResult>;
+  /** The hidden fields that say what is being written. */
+  fields?: Record<string, string>;
+  /** What the figure is, for the field's label: `היתרה`, `הסכום`, `העלות הכוללת`. */
+  what?: string;
 }) {
+  const hidden = fields ?? { accountId: accountId ?? "" };
   const [editing, setEditing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [saving, startSaving] = useTransition();
@@ -40,7 +51,7 @@ export function BalanceEditor({
       <button
         type="button"
         onClick={() => setEditing(true)}
-        aria-label={`עדכון היתרה של ${label}`}
+        aria-label={`עדכון ${what} של ${label}`}
         className="cursor-text rounded-md px-1 text-start hover:bg-stone-900/5"
       >
         {children}
@@ -54,14 +65,16 @@ export function BalanceEditor({
         event.preventDefault();
         const data = new FormData(event.currentTarget);
         startSaving(async () => {
-          const result = await updateBalance(data);
+          const result = await action(data);
           if (result.ok) close();
           else setMessage(result.message);
         });
       }}
       className="flex flex-col items-end gap-1"
     >
-      <input type="hidden" name="accountId" value={accountId} />
+      {Object.entries(hidden).map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
       <input
         name="amount"
         type="text"
@@ -70,7 +83,7 @@ export function BalanceEditor({
         autoComplete="off"
         autoFocus
         onFocus={(event) => event.currentTarget.select()}
-        aria-label={`היתרה של ${label}`}
+        aria-label={`${what} של ${label}`}
         aria-invalid={message !== null}
         defaultValue={defaultValue}
         disabled={saving}
