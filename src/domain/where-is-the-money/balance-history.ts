@@ -202,11 +202,13 @@ export function recordBalance(
  * the next one for the same Account. It comes out of gross salary and is never in
  * the מאזן, so it is typed once and assumed until changed.
  *
- * It is a series of deposits, not a rate: one falls each month on the effective
- * date's day of the month — the 10th, if it took effect on the 10th — clamped to the
- * month's last day when the month is shorter. A range counts the deposits that fell
- * inside it, whole; a month the range only clips counts its deposit if the deposit
- * day is inside, and nothing otherwise. Zero stops it.
+ * It is a series of deposits, not a rate: one falls each month on the day of the
+ * month the Account's first standing Contribution took effect — the 10th, if that
+ * was the 10th — clamped to the month's last day when the month is shorter. A later
+ * change, whatever its day, sets the amount of the deposits from it on. A range
+ * counts the deposits that fell inside it, whole; a month the range only clips
+ * counts its deposit if the deposit day is inside, and nothing otherwise. Zero
+ * stops it.
  */
 export interface StandingContribution {
   readonly accountId: string;
@@ -272,7 +274,12 @@ function within(day: CalendarDate, after: CalendarDate, through: CalendarDate): 
   return compareDates(day, after) > 0 && compareDates(day, through) <= 0;
 }
 
-/** The standing deposits that fell in `(after, through]`, each in full. */
+/**
+ * The standing deposits that fell in `(after, through]`, each in full. There is one
+ * deposit day per Account — the first effective date's day of the month — and each
+ * month's deposit is whatever amount is in force on that day. A change on another
+ * day of the month therefore changes the next deposit; it never adds a second one.
+ */
 function standingDepositsBetween(
   account: MapAccount,
   standing: readonly StandingContribution[],
@@ -280,21 +287,20 @@ function standingDepositsBetween(
   through: CalendarDate,
 ): Money {
   let total = zero(account.currency);
-  const rows = standingOf(account, standing);
+  const first = standingOf(account, standing)[0];
+  if (first === undefined) return total;
   // No deposit after the Account closed.
   const last = account.closedOn !== null && compareDates(account.closedOn, through) < 0 ? account.closedOn : through;
 
-  rows.forEach((row, index) => {
-    const next = rows[index + 1];
-    for (let months = 0; ; months += 1) {
-      // Counted from the effective date each time, so a deposit on the 31st falls
-      // on the 28th in February and on the 31st again in March.
-      const day = addMonths(row.effectiveFrom, months);
-      if (compareDates(day, last) > 0) break;
-      if (next !== undefined && compareDates(day, next.effectiveFrom) >= 0) break;
-      if (within(day, after, last)) total = add(total, row.monthly);
-    }
-  });
+  for (let months = 0; ; months += 1) {
+    // Counted from the first effective date each time, so a deposit on the 31st
+    // falls on the 28th in February and on the 31st again in March.
+    const day = addMonths(first.effectiveFrom, months);
+    if (compareDates(day, last) > 0) break;
+    if (!within(day, after, last)) continue;
+    const inForce = standingContributionOn(account, standing, day);
+    if (inForce !== null) total = add(total, inForce.monthly);
+  }
   return total;
 }
 

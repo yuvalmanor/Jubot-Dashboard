@@ -754,8 +754,9 @@ comment on column projects.total_cost_minor is
 -- typed once and assumed until changed. It comes out of gross salary and never
 -- appears in the מאזן, so this is the only place it is known. A change is a new row
 -- from its effective date; the old row stays, so a range before the change still
--- reads the old amount. One deposit falls each month on the effective date's day of
--- the month. Zero stops it.
+-- reads the old amount. One deposit falls each month, on the day of the month the
+-- Account's first row took effect; each deposit is the amount in force that day.
+-- Zero stops it.
 create table if not exists standing_contributions (
   account_id     uuid   not null references accounts (id),
   monthly_minor  bigint not null check (monthly_minor >= 0),

@@ -273,6 +273,42 @@ describe("Contributions over a range", () => {
     expect(standingContributionOn(pension, standing, calendarDate(2025, 12, 31))).toBeNull();
   });
 
+  it("keeps one deposit a month when the amount changes on another day of the month", () => {
+    // Deposits fall on the 5th. A raise from the 20th of December changes the amount
+    // from the next deposit — 5 January — and adds no second December deposit.
+    const later = [
+      recordStandingContribution(pension, calendarDate(2026, 6, 5), ILS(2_500)),
+      recordStandingContribution(pension, calendarDate(2026, 12, 20), ILS(2_800)),
+    ];
+    expect(contributionsBetween(pension, none, later, calendarDate(2026, 11, 30), calendarDate(2026, 12, 31))).toEqual(
+      ILS(2_500),
+    );
+    expect(contributionsBetween(pension, none, later, calendarDate(2026, 12, 31), calendarDate(2027, 1, 31))).toEqual(
+      ILS(2_800),
+    );
+    // A change effective on an earlier day than the deposit day applies to that
+    // month's deposit: from 1 December, the 5 December deposit is the new amount.
+    const earlier = [
+      recordStandingContribution(pension, calendarDate(2026, 6, 5), ILS(2_500)),
+      recordStandingContribution(pension, calendarDate(2026, 12, 1), ILS(2_800)),
+    ];
+    expect(contributionsBetween(pension, none, earlier, calendarDate(2026, 10, 31), calendarDate(2026, 12, 31))).toEqual(
+      ILS(2_500 + 2_800),
+    );
+  });
+
+  it("stops at zero and starts again", () => {
+    const paused = [
+      recordStandingContribution(pension, calendarDate(2026, 1, 10), ILS(2_500)),
+      recordStandingContribution(pension, calendarDate(2026, 3, 1), ILS(0)),
+      recordStandingContribution(pension, calendarDate(2026, 5, 1), ILS(2_500)),
+    ];
+    // 10 Feb only; 10 Mar and 10 Apr are paused; 10 May counts.
+    expect(contributionsBetween(pension, none, paused, calendarDate(2026, 1, 31), calendarDate(2026, 5, 31))).toEqual(
+      ILS(5_000),
+    );
+  });
+
   it("falls on the month's last day when the month is shorter, and back on the 31st after", () => {
     const fund = buildMapAccount("fund", {
       name: "קרן השתלמות",

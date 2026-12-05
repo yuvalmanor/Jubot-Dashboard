@@ -544,8 +544,10 @@ are not closed, so the old screens still read them.
 **Contributions and returns.** A פנסיוני Account carries a standing monthly Contribution
 (`standing_contributions`, keyed by Account and effective date). It is asked for, optionally,
 when the Account is added, and changed from a date under ניהול; the old row stays, so a range
-before the change still reads the old amount. One deposit falls each month on the effective
-date's day of the month, and a range counts the deposits whose day falls inside it, whole.
+before the change still reads the old amount. One deposit falls each month, on the day of the
+month the first amount took effect. Each deposit is the amount in force that day, so a change
+on another day alters the next deposit and never adds a second one. A range counts the
+deposits whose day falls inside it, whole.
 Any other balance can note "מזה הפקדה" beside it in the editor
 (`account_balances.contribution_minor`). Retyping today's balance keeps the noted amount,
 because the editor fills it in. An Account updated through Positions has no row of its own

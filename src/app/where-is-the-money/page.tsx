@@ -850,8 +850,8 @@ function MonthlyContributionForm({ account, monthly }: { account: MapAccount; mo
       <SmallButton>עדכון הפקדה</SmallButton>
       <span className="w-full text-xs text-stone-500">
         {monthly === null
-          ? "נכנסת פעם בחודש, ביום בחודש של התאריך שממנו היא חלה. בלי תאריך — מהיום."
-          : `בתוקף מ־${formatDate(monthly.effectiveFrom)}. שינוי חל מהתאריך שנבחר (בלי תאריך — מהיום); לפניו נשאר הסכום הקודם.`}
+          ? "נכנסת פעם בחודש, ביום בחודש של התאריך שממנו היא חלה לראשונה. בלי תאריך — מהיום."
+          : `בתוקף מ־${formatDate(monthly.effectiveFrom)}. שינוי חל על ההפקדות מהתאריך שנבחר (בלי תאריך — מהיום); יום ההפקדה בחודש לא משתנה, ולפניו נשאר הסכום הקודם.`}
       </span>
     </form>
   );
