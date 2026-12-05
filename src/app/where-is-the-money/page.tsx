@@ -15,6 +15,8 @@ import {
   loadMapPositions,
   loadPositionBalances,
   loadProjectTotalCosts,
+  loadStandingContributions,
+  loadUsdRateHistory,
 } from "@/db/where-is-the-money";
 import {
   type Currency,
@@ -22,6 +24,7 @@ import {
   type Money,
   convert,
   format,
+  isZero,
   ratio,
   toDecimalString,
 } from "@/domain/money/money";
@@ -46,10 +49,12 @@ import {
   type DatedBalance,
   STALE_AFTER_DAYS,
   type Staleness,
+  type StandingContribution,
   agoLabel,
   balanceOn,
   positionBalanceOn,
   stalenessOf,
+  standingContributionOn,
 } from "@/domain/where-is-the-money/balance-history";
 import {
   type ProjectLineReading,
@@ -66,7 +71,23 @@ import {
   type PositionUpdate,
   positionsOf,
 } from "@/domain/where-is-the-money/position";
-import { type CalendarDate, dateOf, datesEqual, formatDate } from "@/domain/time/calendar-date";
+import { rateOn } from "@/domain/where-is-the-money/rate-history";
+import {
+  type ReturnInput,
+  accountReturnInput,
+  orderedRange,
+  projectReturnInput,
+  returnsBetween,
+  rsuContributionsBetween,
+} from "@/domain/where-is-the-money/returns";
+import {
+  type CalendarDate,
+  compareDates,
+  dateOf,
+  datesEqual,
+  formatDate,
+  tryParseDateKey,
+} from "@/domain/time/calendar-date";
 import { requireHouseholdEmail } from "@/session";
 
 import { latestKnownPrice } from "../rsu/known-price";
@@ -78,10 +99,12 @@ import {
   closeAccount,
   removePosition,
   renameAccount,
+  setStandingContribution,
   updatePositionBalance,
   updateTotalCost,
 } from "./actions";
 import { BalanceEditor } from "./balance-editor";
+import { type ReturnsSection, ReturnsView } from "./returns-view";
 
 export const dynamic = "force-dynamic";
 
@@ -102,6 +125,8 @@ interface SearchParams {
   detail?: string | string[];
   done?: string | string[];
   pension?: string | string[];
+  from?: string | string[];
+  to?: string | string[];
 }
 
 function first(value: string | string[] | undefined): string | undefined {
@@ -111,7 +136,10 @@ function first(value: string | string[] | undefined): string | undefined {
 export default async function WhereIsTheMoneyPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const email = await requireHouseholdEmail();
   const params = await searchParams;
-  const loaded = await loadPage(email);
+  const loaded = await loadPage(email, {
+    from: tryParseDateKey(first(params.from)),
+    to: tryParseDateKey(first(params.to)),
+  });
   const withPension = first(params.pension) !== "0";
 
   return (
@@ -154,6 +182,10 @@ interface Row {
   readonly staleness: Staleness | null;
   /** Its Positions, when it is updated through them; empty otherwise. */
   readonly positions: readonly PositionRow[];
+  /** A pension's standing monthly Contribution in force today. */
+  readonly monthly: StandingContribution | null;
+  /** The Contribution noted beside today's update, so typing over it again keeps it. */
+  readonly todayContribution: Money | null;
 }
 
 interface RsuReading {
@@ -179,6 +211,7 @@ type Loaded =
       reading: MapReading;
       /** Dollar lines left out of every figure because no rate is stored at all. */
       unconverted: readonly MapLine[];
+      returns: ReturnsSection;
     }
   | { kind: "unavailable"; reason: string };
 
@@ -194,7 +227,10 @@ function positionRows(
   });
 }
 
-async function loadPage(email: string): Promise<Loaded> {
+async function loadPage(
+  email: string,
+  picked: { readonly from: CalendarDate | null; readonly to: CalendarDate | null },
+): Promise<Loaded> {
   try {
     const person = await findPersonByEmail(email);
     if (person === null) {
@@ -205,7 +241,7 @@ async function loadPage(email: string): Promise<Loaded> {
     }
     const now = new Date();
     const today = dateOf(now);
-    const [people, accounts, updates, positions, positionUpdates, projects, settings, rsuRecords, rate] =
+    const [people, accounts, updates, positions, positionUpdates, projects, settings, rsuRecords, rate, standing] =
       await Promise.all([
         listPeople(),
         loadMapAccounts(),
@@ -216,11 +252,14 @@ async function loadPage(email: string): Promise<Loaded> {
         loadHouseholdSettings(),
         loadRsuRecords(),
         readUsdRate(now),
+        loadStandingContributions(),
       ]);
-    const [legs, valuations, totalCosts] = await Promise.all([
+    // Read after today's rate, which reading it may just have stored.
+    const [legs, valuations, totalCosts, rates] = await Promise.all([
       loadFundingLegs(projects),
       loadProjectValuations(projects),
       loadProjectTotalCosts(projects),
+      loadUsdRateHistory(),
     ]);
 
     // The Accounts a Project or the RSU position now carries step aside, so the
@@ -229,11 +268,14 @@ async function loadPage(email: string): Promise<Loaded> {
     const history = { positions, updates: positionUpdates };
     const rows: Row[] = typedAccounts(accounts.filter(isListed), carried).map((account) => {
       const balance = balanceOn(account, updates, today, history);
+      const typedToday = updates.find((update) => update.accountId === account.id && datesEqual(update.on, today));
       return {
         account,
         balance,
         staleness: balance === null ? null : stalenessOf(balance.on, today),
         positions: positionRows(account, positions, positionUpdates, today),
+        monthly: account.bucket === "pension" ? standingContributionOn(account, standing, today) : null,
+        todayContribution: typedToday?.contribution ?? null,
       };
     });
 
@@ -275,6 +317,60 @@ async function loadPage(email: string): Promise<Loaded> {
     const unconverted = rate.rate === null ? allLines.filter((line) => line.amount.currency !== "ILS") : [];
     const lines = allLines.filter((line) => !unconverted.includes(line));
 
+    // --- תשואה, once two dates were picked ---
+    const firstTyped = updates.reduce<CalendarDate | null>(
+      (earliest, update) => (earliest === null || compareDates(update.on, earliest) < 0 ? update.on : earliest),
+      null,
+    );
+    const range = orderedRange(picked.from ?? firstTyped ?? today, picked.to ?? today);
+    let returns: ReturnsSection = { ...range, reading: null, rateFrom: null, rateTo: null, notes: [] };
+    if (picked.from !== null && picked.to !== null) {
+      const { from, to } = range;
+      const returnLines: ReturnInput[] = [
+        ...typedAccounts(accounts, carried).flatMap((account) => {
+          const line = accountReturnInput(account, { updates, standing, positions: history }, from, to);
+          return line === null ? [] : [line];
+        }),
+        ...projectsInReadingOrder(projects).flatMap((project) => {
+          const line = projectReturnInput({
+            project,
+            totalCost: totalCosts.get(project.id) ?? null,
+            valuations,
+            from,
+            to,
+          });
+          return line === null ? [] : [line];
+        }),
+      ];
+      const rateFrom = rateOn(rates, from);
+      const rateTo = rateOn(rates, to);
+      const notes: string[] = [];
+      if (rsu !== null) {
+        // RSU is read for today only (ADR 0007): the RSU page keeps no value for a
+        // past date, so there is nothing to measure its change from. Its vests and
+        // sales are its Contributions, and are stated so they are not lost.
+        const put = rsuContributionsBetween(rsuRecords, from, to, rsu.lines.price.currency);
+        notes.push(
+          `RSU אינו נכלל: לעמוד ה־RSU אין עדיין שווי לתאריך שעבר, ולכן אין ממה למדוד את השינוי. ` +
+            `הבשלות פחות מכירות בטווח: ${format(put, { withMinorUnits: false })} — הן ייספרו כהפקדה, לא כתשואה.`,
+        );
+      }
+      returns = {
+        from,
+        to,
+        reading: returnsBetween({
+          lines: returnLines,
+          from,
+          to,
+          rateFrom: rateFrom?.rate ?? null,
+          rateTo: rateTo?.rate ?? null,
+        }),
+        rateFrom,
+        rateTo,
+        notes,
+      };
+    }
+
     return {
       kind: "ok",
       person,
@@ -288,6 +384,7 @@ async function loadPage(email: string): Promise<Loaded> {
       rate,
       reading: mapView(lines, rate.rate),
       unconverted,
+      returns,
     };
   } catch (error) {
     if (error instanceof DatabaseNotConfiguredError) {
@@ -394,6 +491,8 @@ function Dashboard({ loaded, withPension }: { loaded: Extract<Loaded, { kind: "o
           arrivingNote={bucket === "investments" ? rsuMissing : null}
         />
       ))}
+
+      <ReturnsView section={loaded.returns} pensionToggle={withPension} />
     </>
   );
 }
@@ -581,7 +680,7 @@ function BucketSection({
 }
 
 function AccountLine({ row, inShekels, holder }: { row: Row; inShekels: Money | null; holder: string | null }) {
-  const { account, balance, staleness, positions } = row;
+  const { account, balance, staleness, positions, monthly, todayContribution } = row;
   const stale = staleness?.stale ?? false;
   const throughPositions = positions.length > 0;
   const figure = (
@@ -605,6 +704,17 @@ function AccountLine({ row, inShekels, holder }: { row: Row; inShekels: Money | 
           {staleness === null ? "טרם עודכן" : `עודכן ${agoLabel(staleness.days)}`}
           {stale ? ` · לא עודכן ${STALE_AFTER_DAYS} יום ומעלה` : null}
         </p>
+        {account.bucket === "pension" ? (
+          <p className="text-xs text-stone-500" data-monthly={account.id}>
+            {monthly === null || isZero(monthly.monthly) ? (
+              "אין הפקדה חודשית"
+            ) : (
+              <>
+                הפקדה חודשית <bdi className="tabular">{format(monthly.monthly, { withMinorUnits: false })}</bdi>
+              </>
+            )}
+          </p>
+        ) : null}
         {throughPositions ? (
           <details className="mt-1" data-positions={account.id}>
             <summary className="cursor-pointer text-xs font-medium text-stone-600 hover:text-stone-900">
@@ -615,7 +725,7 @@ function AccountLine({ row, inShekels, holder }: { row: Row; inShekels: Money | 
         ) : null}
         <details className="mt-1">
           <summary className="cursor-pointer text-xs text-stone-500 hover:text-stone-900">ניהול</summary>
-          <ManageAccount account={account} throughPositions={throughPositions} />
+          <ManageAccount account={account} throughPositions={throughPositions} monthly={monthly} />
         </details>
       </div>
 
@@ -630,6 +740,7 @@ function AccountLine({ row, inShekels, holder }: { row: Row; inShekels: Money | 
             accountId={account.id}
             label={account.name}
             defaultValue={balance === null ? "" : toDecimalString(balance.amount)}
+            contribution={todayContribution === null ? "" : toDecimalString(todayContribution)}
           >
             {figure}
           </BalanceEditor>
@@ -645,9 +756,19 @@ function AccountLine({ row, inShekels, holder }: { row: Row; inShekels: Money | 
   );
 }
 
-function ManageAccount({ account, throughPositions }: { account: MapAccount; throughPositions: boolean }) {
+function ManageAccount({
+  account,
+  throughPositions,
+  monthly,
+}: {
+  account: MapAccount;
+  throughPositions: boolean;
+  monthly: StandingContribution | null;
+}) {
   return (
     <div className="mt-2 space-y-3 rounded-lg bg-sunken/60 p-3 text-sm">
+      {account.bucket === "pension" ? <MonthlyContributionForm account={account} monthly={monthly} /> : null}
+
       {throughPositions ? null : (
         <details>
           <summary className="cursor-pointer text-xs font-medium text-stone-700">+ החזקה</summary>
@@ -699,6 +820,40 @@ function ManageAccount({ account, throughPositions }: { account: MapAccount; thr
         <span className="text-xs text-stone-500">יורד מהעמוד; ההיסטוריה שלו נשמרת.</span>
       </form>
     </div>
+  );
+}
+
+/**
+ * A pension's standing monthly Contribution, changed from a date. The old amount
+ * still reads before it, so a raise does not rewrite past returns.
+ */
+function MonthlyContributionForm({ account, monthly }: { account: MapAccount; monthly: StandingContribution | null }) {
+  return (
+    <form action={setStandingContribution} className="flex flex-wrap items-end gap-2" data-monthly-form={account.id}>
+      <input type="hidden" name="accountId" value={account.id} />
+      <label className="block">
+        <span className="block text-xs text-stone-600">הפקדה חודשית</span>
+        <input
+          name="monthly"
+          required
+          inputMode="decimal"
+          dir="ltr"
+          autoComplete="off"
+          defaultValue={monthly === null ? "" : toDecimalString(monthly.monthly)}
+          className="tabular mt-0.5 w-28 rounded-md bg-surface px-2 py-1 text-left"
+        />
+      </label>
+      <label className="block">
+        <span className="block text-xs text-stone-600">החל מ־</span>
+        <input type="date" name="effectiveFrom" className="mt-0.5 rounded-md bg-surface px-2 py-1" />
+      </label>
+      <SmallButton>עדכון הפקדה</SmallButton>
+      <span className="w-full text-xs text-stone-500">
+        {monthly === null
+          ? "נכנסת פעם בחודש, ביום בחודש של התאריך שממנו היא חלה. בלי תאריך — מהיום."
+          : `בתוקף מ־${formatDate(monthly.effectiveFrom)}. שינוי חל מהתאריך שנבחר (בלי תאריך — מהיום); לפניו נשאר הסכום הקודם.`}
+      </span>
+    </form>
   );
 }
 
@@ -1030,6 +1185,17 @@ function AddAccountForm({ bucket, people }: { bucket: Bucket; people: readonly P
           className="tabular w-full rounded-md bg-surface px-3 py-2 text-left"
         />
       </Field>
+      {bucket === "pension" ? (
+        <Field label="הפקדה חודשית" note="מהמשכורת, כל חודש — כדי שהתשואה לא תכלול אותה. לא חובה; אפשר גם אחר כך">
+          <input
+            name="monthly"
+            inputMode="decimal"
+            dir="ltr"
+            autoComplete="off"
+            className="tabular w-full rounded-md bg-surface px-3 py-2 text-left"
+          />
+        </Field>
+      ) : null}
       <div className="flex items-end">
         <button
           type="submit"
@@ -1081,6 +1247,7 @@ const DONE_MESSAGES: Record<string, string> = {
   closed: "החשבון נסגר — ההיסטוריה שלו נשמרת",
   "position-added": "נוספה החזקה",
   "position-removed": "ההחזקה הוסרה — הסכומים שלה מהעבר נשמרים",
+  monthly: "ההפקדה החודשית עודכנה",
 };
 
 function Notices({ error, detail, done }: { error?: string; detail?: string; done?: string }) {

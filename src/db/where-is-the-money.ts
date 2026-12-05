@@ -1,4 +1,4 @@
-import { isCurrency, money } from "@/domain/money/money";
+import { exchangeRate, isCurrency, money } from "@/domain/money/money";
 import {
   ASSET_CLASS_LABELS,
   type AssetClass,
@@ -8,7 +8,8 @@ import {
   isAssetClass,
   isBucket,
 } from "@/domain/where-is-the-money/account";
-import type { BalanceUpdate } from "@/domain/where-is-the-money/balance-history";
+import type { BalanceUpdate, StandingContribution } from "@/domain/where-is-the-money/balance-history";
+import type { StoredRate } from "@/domain/where-is-the-money/rate-history";
 import {
   type MapPosition,
   type PositionUpdate,
@@ -154,8 +155,15 @@ export async function saveBalance(update: BalanceUpdate): Promise<void> {
   await query(UPSERT_BALANCE, balanceValues(update));
 }
 
-/** An Account and its first balance arrive together or not at all. */
-export async function insertMapAccount(account: MapAccount, opening: BalanceUpdate | null): Promise<void> {
+/**
+ * An Account, its first balance and — for a pension — its standing monthly
+ * Contribution arrive together or not at all.
+ */
+export async function insertMapAccount(
+  account: MapAccount,
+  opening: BalanceUpdate | null,
+  standing: StandingContribution | null = null,
+): Promise<void> {
   await withTransaction(async (run) => {
     await run(
       `insert into accounts (id, person_id, name, currency, value_basis, category, asset_kind,
@@ -176,6 +184,7 @@ export async function insertMapAccount(account: MapAccount, opening: BalanceUpda
       ],
     );
     if (opening !== null) await run(UPSERT_BALANCE, balanceValues(opening));
+    if (standing !== null) await run(UPSERT_STANDING, standingValues(standing));
   });
 }
 
@@ -312,3 +321,68 @@ export async function saveProjectTotalCost(projectId: string, amount: Money): Pr
   await query(`update projects set total_cost_minor = $2 where id = $1`, [projectId, amount.minorUnits]);
 }
 
+
+// --- standing Contributions ---------------------------------------------------------
+
+interface StandingRow extends Record<string, unknown> {
+  account_id: string;
+  monthly_minor: string;
+  currency: string;
+  effective_from: string;
+}
+
+/** Every standing monthly Contribution, past changes included: a range before a change reads the old amount. */
+export async function loadStandingContributions(): Promise<readonly StandingContribution[]> {
+  const rows = await query<StandingRow>(
+    `select account_id, monthly_minor::text as monthly_minor, currency,
+            to_char(effective_from, 'YYYY-MM-DD') as effective_from
+       from standing_contributions`,
+  );
+  return rows.map((row) => {
+    const what = `Standing Contribution ${row.account_id}@${row.effective_from}`;
+    if (!isCurrency(row.currency)) throw new MalformedMapRowError(what, `currency ${row.currency}`);
+    return {
+      accountId: row.account_id,
+      monthly: money(minor(row.monthly_minor, what), row.currency),
+      effectiveFrom: parseDateKey(row.effective_from),
+    };
+  });
+}
+
+const UPSERT_STANDING = `
+  insert into standing_contributions (account_id, monthly_minor, currency, effective_from)
+  values ($1, $2, $3, $4::date)
+  on conflict (account_id, effective_from) do update
+    set monthly_minor = excluded.monthly_minor,
+        currency      = excluded.currency`;
+
+function standingValues(row: StandingContribution): unknown[] {
+  return [row.accountId, row.monthly.minorUnits, row.monthly.currency, dateKey(row.effectiveFrom)];
+}
+
+/** Set the monthly amount from a date. A second change from the same date replaces the first. */
+export async function saveStandingContribution(row: StandingContribution): Promise<void> {
+  await query(UPSERT_STANDING, standingValues(row));
+}
+
+// --- rates, by date -----------------------------------------------------------------
+
+interface RateRow extends Record<string, unknown> {
+  rate: string;
+  as_of: string;
+  source: string | null;
+}
+
+/** Every stored USD/ILS rate, so a figure for a past date reads at that date's rate. */
+export async function loadUsdRateHistory(): Promise<readonly StoredRate[]> {
+  const rows = await query<RateRow>(
+    `select rate::text as rate, to_char(as_of, 'YYYY-MM-DD') as as_of, source
+       from fx_rates
+      where base = 'USD' and quote = 'ILS'`,
+  );
+  return rows.map((row) => ({
+    on: parseDateKey(row.as_of),
+    rate: exchangeRate("USD", "ILS", Number(row.rate)),
+    official: row.source === "boi",
+  }));
+}

@@ -236,17 +236,17 @@ The page can now tell money put in apart from money earned.
 
 ### Acceptance criteria
 
-- [ ] `standing_contributions` exists and is idempotent.
-- [ ] Balance History adds up Contributions over a date range, including standing monthly
+- [x] `standing_contributions` exists and is idempotent.
+- [x] Balance History adds up Contributions over a date range, including standing monthly
       amounts cut at both ends of the range and an amount that changes mid-range. This is
       covered by tests.
-- [ ] Returns subtracts Contributions and separates the rate effect on dollar Accounts. An
+- [x] Returns subtracts Contributions and separates the rate effect on dollar Accounts. An
       Account opened between the two dates is handled. An RSU vest does not read as return.
       All of this is covered by tests.
-- [ ] Adding a pension Account asks for its monthly Contribution, and changing it takes
+- [x] Adding a pension Account asks for its monthly Contribution, and changing it takes
       effect from the date given.
-- [ ] An update with "מזה הפקדה" stores the Contribution beside the balance.
-- [ ] Verified in the browser: a pension with a standing Contribution shows a return below
+- [x] An update with "מזה הפקדה" stores the Contribution beside the balance.
+- [x] Verified in the browser: a pension with a standing Contribution shows a return below
       its raw growth.
 
 ---

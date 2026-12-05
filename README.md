@@ -541,6 +541,30 @@ The Account a Project names (`projects.account_id`) and the RSU holding Account
 (`rsu.holding_account_id`) are left off מיפוי, because those lines now carry their value. They
 are not closed, so the old screens still read them.
 
+**Contributions and returns.** A פנסיוני Account carries a standing monthly Contribution
+(`standing_contributions`, keyed by Account and effective date). It is asked for, optionally,
+when the Account is added, and changed from a date under ניהול; the old row stays, so a range
+before the change still reads the old amount. One deposit falls each month on the effective
+date's day of the month, and a range counts the deposits whose day falls inside it, whole.
+Any other balance can note "מזה הפקדה" beside it in the editor
+(`account_balances.contribution_minor`). Retyping today's balance keeps the noted amount,
+because the editor fills it in. An Account updated through Positions has no row of its own
+to note one on.
+
+The תשואה section (`returns.ts`, `?from=&to=`) gives, per line, per Asset Class and in total:
+the change, the Contributions, the return and, for a dollar line, the rate effect. Four rules
+shape it:
+
+- Contributions are counted between the two figures actually stated, not the two dates
+  picked.
+- A line that first has a figure inside the range arrives as a Contribution. One closed
+  inside it leaves as a negative Contribution.
+- Each date reads at its own rate (`rate-history.ts`: the latest Bank of Israel rate on or
+  before it). A dollar line whose start date has no stored rate keeps its dollar figures and
+  is left out of the shekel totals.
+- RSU is left out with a note: the RSU page keeps no value for a past date. The domain
+  already reads its vests and sales as Contributions.
+
 ## מיפוי
 
 `src/domain/snapshot` holds Accounts and Snapshots. An Account is *where* value is held —

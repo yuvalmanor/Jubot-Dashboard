@@ -16,10 +16,11 @@ import {
   saveBalance,
   savePositionBalance,
   saveProjectTotalCost,
+  saveStandingContribution,
   setMapAccountAssetClass,
 } from "@/db/where-is-the-money";
 import { listPeople } from "@/db/people";
-import { InvalidMoneyError, isCurrency, parseMoneyInput } from "@/domain/money/money";
+import { InvalidMoneyError, type Money, isCurrency, parseMoneyInput } from "@/domain/money/money";
 import {
   InvalidMapAccountError,
   buildMapAccount,
@@ -27,7 +28,11 @@ import {
   isBucket,
   normaliseName,
 } from "@/domain/where-is-the-money/account";
-import { BalanceUpdateRefusedError, recordBalance } from "@/domain/where-is-the-money/balance-history";
+import {
+  BalanceUpdateRefusedError,
+  recordBalance,
+  recordStandingContribution,
+} from "@/domain/where-is-the-money/balance-history";
 import { InvalidTotalCostError, requireTotalCost } from "@/domain/where-is-the-money/line-sources";
 import {
   InvalidMapPositionError,
@@ -35,7 +40,7 @@ import {
   buildMapPosition,
   recordPositionBalance,
 } from "@/domain/where-is-the-money/position";
-import { dateOf } from "@/domain/time/calendar-date";
+import { dateOf, tryParseDateKey } from "@/domain/time/calendar-date";
 import { requireHouseholdEmail } from "@/session";
 
 /**
@@ -99,8 +104,17 @@ export async function updateBalance(form: FormData): Promise<BalanceSaveResult> 
     const amount = parseMoneyInput(readText(form, "amount"), account.currency);
     if (amount === null) return { ok: false, message: "יש להקליד סכום. יתרה ריקה אינה אפס." };
 
+    // מזה הפקדה — optional. Empty is "nothing noted", never zero.
+    let contribution: Money | null = null;
+    try {
+      contribution = parseMoneyInput(readText(form, "contribution"), account.currency);
+    } catch (error) {
+      if (error instanceof InvalidMoneyError) return { ok: false, message: "ההפקדה אינה סכום. לדוגמה: 2,500" };
+      throw error;
+    }
+
     const positions = await loadMapPositions();
-    await saveBalance(recordBalance(account, dateOf(new Date()), amount, null, positions));
+    await saveBalance(recordBalance(account, dateOf(new Date()), amount, contribution, positions));
   } catch (error) {
     if (error instanceof InvalidMoneyError) return { ok: false, message: "זה אינו סכום. לדוגמה: 12,500.40" };
     if (error instanceof BalanceUpdateRefusedError) return { ok: false, message: error.message };
@@ -150,7 +164,12 @@ export async function addAccount(form: FormData): Promise<void> {
     const amount = parseMoneyInput(readText(form, "amount"), currency);
     if (amount === null) throw new InvalidMoneyError("יש להקליד את הסכום הנוכחי");
 
-    await insertMapAccount(account, recordBalance(account, today, amount));
+    // A pension or קרן השתלמות is asked for its monthly Contribution once, here.
+    // It may be left empty and set later.
+    const monthly = bucket === "pension" ? parseMoneyInput(readText(form, "monthly"), currency) : null;
+    const standing = monthly === null ? null : recordStandingContribution(account, today, monthly);
+
+    await insertMapAccount(account, recordBalance(account, today, amount), standing);
   } catch (error) {
     const { code, detail } = failureOf(error);
     backTo({ error: code, detail });
@@ -217,6 +236,30 @@ export async function closeAccount(form: FormData): Promise<void> {
 
   revalidatePath(PAGE);
   backTo({ done: `closed:${account.name}` });
+}
+
+/**
+ * Change a pension's standing monthly Contribution from a date — today unless
+ * another is given. The old amount still reads before that date.
+ */
+export async function setStandingContribution(form: FormData): Promise<void> {
+  await requireHouseholdEmail();
+  const account = await requireOpenAccount(form);
+
+  try {
+    const monthly = parseMoneyInput(readText(form, "monthly"), account.currency);
+    if (monthly === null) throw new InvalidMoneyError("יש להקליד סכום חודשי. אפס עוצר את ההפקדה.");
+    const typedDate = readText(form, "effectiveFrom");
+    const effectiveFrom = typedDate.length === 0 ? dateOf(new Date()) : tryParseDateKey(typedDate);
+    if (effectiveFrom === null) throw new BalanceUpdateRefusedError("התאריך אינו תקין");
+    await saveStandingContribution(recordStandingContribution(account, effectiveFrom, monthly));
+  } catch (error) {
+    const { code, detail } = failureOf(error);
+    backTo({ error: code, detail });
+  }
+
+  revalidatePath(PAGE);
+  backTo({ done: `monthly:${account.name}` });
 }
 
 // --- Positions ----------------------------------------------------------------------

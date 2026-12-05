@@ -16,10 +16,12 @@
  *   each Position's latest amount on or before it, and it takes no balance of its
  *   own. Before any Position has an amount, what was typed for the Account itself
  *   still reads, so the history from before its Positions is not lost.
+ * - **Contributions are money put in, kept apart from the balance.** A pension's is
+ *   a standing monthly deposit; any other is noted beside the update it explains.
  */
 
-import { type Money, add, isNegative } from "@/domain/money/money";
-import { type CalendarDate, compareDates, dateKey } from "@/domain/time/calendar-date";
+import { type Money, add, isNegative, zero } from "@/domain/money/money";
+import { type CalendarDate, addMonths, compareDates, dateKey } from "@/domain/time/calendar-date";
 
 import type { MapAccount } from "./account";
 import { type MapPosition, type PositionUpdate, hasPositions, isPositionOpenOn } from "./position";
@@ -191,6 +193,155 @@ export function recordBalance(
     }
   }
   return { accountId: account.id, on, amount, contribution };
+}
+
+// --- Contributions ----------------------------------------------------------------
+
+/**
+ * A pension's or a קרן השתלמות's standing monthly Contribution, from a date until
+ * the next one for the same Account. It comes out of gross salary and is never in
+ * the מאזן, so it is typed once and assumed until changed.
+ *
+ * It is a series of deposits, not a rate: one falls each month on the effective
+ * date's day of the month — the 10th, if it took effect on the 10th — clamped to the
+ * month's last day when the month is shorter. A range counts the deposits that fell
+ * inside it, whole; a month the range only clips counts its deposit if the deposit
+ * day is inside, and nothing otherwise. Zero stops it.
+ */
+export interface StandingContribution {
+  readonly accountId: string;
+  readonly monthly: Money;
+  readonly effectiveFrom: CalendarDate;
+}
+
+/**
+ * Validate a standing monthly Contribution. Only a פנסיוני Account carries one —
+ * every other Account's deposits are noted beside the update they explain. It may
+ * take effect on any day the Account was open, in the past or ahead.
+ */
+export function recordStandingContribution(
+  account: MapAccount,
+  effectiveFrom: CalendarDate,
+  monthly: Money,
+): StandingContribution {
+  if (account.bucket !== "pension") {
+    throw new BalanceUpdateRefusedError(
+      `${account.name} is not a pension or קרן השתלמות; its Contributions are noted beside its updates`,
+    );
+  }
+  if (monthly.currency !== account.currency) {
+    throw new BalanceUpdateRefusedError("A Contribution is in its Account's own currency");
+  }
+  if (isNegative(monthly)) {
+    throw new BalanceUpdateRefusedError("A Contribution is money put in; it cannot be negative");
+  }
+  if (account.closedOn !== null) {
+    throw new BalanceUpdateRefusedError(`${account.name} is closed; its Contribution can no longer change`);
+  }
+  if (compareDates(effectiveFrom, account.openedOn) < 0) {
+    throw new BalanceUpdateRefusedError(`${account.name} was not open on ${dateKey(effectiveFrom)}`);
+  }
+  return { accountId: account.id, monthly, effectiveFrom };
+}
+
+function standingOf(account: MapAccount, standing: readonly StandingContribution[]): StandingContribution[] {
+  return standing
+    .filter((row) => row.accountId === account.id)
+    .sort((left, right) => compareDates(left.effectiveFrom, right.effectiveFrom));
+}
+
+/** The standing monthly Contribution in force on a date, or null when none was set by then. */
+export function standingContributionOn(
+  account: MapAccount,
+  standing: readonly StandingContribution[],
+  date: CalendarDate,
+): StandingContribution | null {
+  let current: StandingContribution | null = null;
+  for (const row of standingOf(account, standing)) {
+    if (compareDates(row.effectiveFrom, date) <= 0) current = row;
+  }
+  return current;
+}
+
+/**
+ * Whether a day is in the half-open range `(after, through]` — the range a change in
+ * balance is measured over. A Contribution on the opening day is already inside the
+ * opening balance, so it is not counted again.
+ */
+function within(day: CalendarDate, after: CalendarDate, through: CalendarDate): boolean {
+  return compareDates(day, after) > 0 && compareDates(day, through) <= 0;
+}
+
+/** The standing deposits that fell in `(after, through]`, each in full. */
+function standingDepositsBetween(
+  account: MapAccount,
+  standing: readonly StandingContribution[],
+  after: CalendarDate,
+  through: CalendarDate,
+): Money {
+  let total = zero(account.currency);
+  const rows = standingOf(account, standing);
+  // No deposit after the Account closed.
+  const last = account.closedOn !== null && compareDates(account.closedOn, through) < 0 ? account.closedOn : through;
+
+  rows.forEach((row, index) => {
+    const next = rows[index + 1];
+    for (let months = 0; ; months += 1) {
+      // Counted from the effective date each time, so a deposit on the 31st falls
+      // on the 28th in February and on the 31st again in March.
+      const day = addMonths(row.effectiveFrom, months);
+      if (compareDates(day, last) > 0) break;
+      if (next !== undefined && compareDates(day, next.effectiveFrom) >= 0) break;
+      if (within(day, after, last)) total = add(total, row.monthly);
+    }
+  });
+  return total;
+}
+
+/**
+ * Money put into the Account in `(after, through]`: every standing monthly deposit
+ * that fell in it, and every Contribution noted beside an update in it. In the
+ * Account's own currency.
+ */
+export function contributionsBetween(
+  account: MapAccount,
+  updates: readonly BalanceUpdate[],
+  standing: readonly StandingContribution[],
+  after: CalendarDate,
+  through: CalendarDate,
+): Money {
+  let total = standingDepositsBetween(account, standing, after, through);
+  for (const update of updates) {
+    if (update.accountId !== account.id || update.contribution === null) continue;
+    if (within(update.on, after, through)) total = add(total, update.contribution);
+  }
+  return total;
+}
+
+/**
+ * The first balance the Account has inside `(after, through]`, for an Account that
+ * had none on `after` — opened since, or simply first typed since. Null when it
+ * has none in the range either.
+ */
+export function firstBalanceWithin(
+  account: MapAccount,
+  updates: readonly BalanceUpdate[],
+  after: CalendarDate,
+  through: CalendarDate,
+  positions: PositionHistory = NO_POSITIONS,
+): DatedBalance | null {
+  const own = new Set(positions.positions.filter((p) => p.accountId === account.id).map((p) => p.id));
+  const days = [
+    ...updates.filter((update) => update.accountId === account.id).map((update) => update.on),
+    ...positions.updates.filter((update) => own.has(update.positionId)).map((update) => update.on),
+  ]
+    .filter((day) => within(day, after, through))
+    .sort(compareDates);
+  for (const day of days) {
+    const balance = balanceOn(account, updates, day, positions);
+    if (balance !== null) return { amount: balance.amount, on: day };
+  }
+  return null;
 }
 
 // --- staleness ----------------------------------------------------------------

@@ -750,6 +750,21 @@ comment on column projects.total_cost_minor is
   'עלות כוללת — closing, renovation and the rest, in the Project''s currency. Null '
   'until typed.';
 
+-- הפקדה חודשית — a pension's or a קרן השתלמות's standing monthly Contribution,
+-- typed once and assumed until changed. It comes out of gross salary and never
+-- appears in the מאזן, so this is the only place it is known. A change is a new row
+-- from its effective date; the old row stays, so a range before the change still
+-- reads the old amount. One deposit falls each month on the effective date's day of
+-- the month. Zero stops it.
+create table if not exists standing_contributions (
+  account_id     uuid   not null references accounts (id),
+  monthly_minor  bigint not null check (monthly_minor >= 0),
+  currency       text   not null check (char_length(currency) = 3),
+  effective_from date   not null,
+  primary key (account_id, effective_from),
+  foreign key (account_id, currency) references accounts (id, currency)
+);
+
 -- --------------------------------------------------------------------------
 -- מחשבון RSU
 -- --------------------------------------------------------------------------

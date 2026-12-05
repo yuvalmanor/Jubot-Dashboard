@@ -8,11 +8,16 @@ import {
   type BalanceUpdate,
   BalanceUpdateRefusedError,
   STALE_AFTER_DAYS,
+  type StandingContribution,
   agoLabel,
   balanceOn,
+  contributionsBetween,
   daysBetween,
+  firstBalanceWithin,
   recordBalance,
+  recordStandingContribution,
   stalenessOf,
+  standingContributionOn,
 } from "./balance-history";
 import {
   type MapPosition,
@@ -230,5 +235,110 @@ describe("an Account with Positions", () => {
       PositionUpdateRefusedError,
     );
     expect(() => recordPositionBalance(pension, acwi, today, money(1, "ILS"))).toThrow(PositionUpdateRefusedError);
+  });
+});
+
+describe("Contributions over a range", () => {
+  const ILS = (shekels: number) => money(shekels * 100, "ILS");
+  // 2,500₪ a month from 10 January; a raise to 2,800₪ from 10 April.
+  const standing: readonly StandingContribution[] = [
+    recordStandingContribution(pension, calendarDate(2026, 1, 10), ILS(2_500)),
+    recordStandingContribution(pension, calendarDate(2026, 4, 10), ILS(2_800)),
+  ];
+  const none: readonly BalanceUpdate[] = [];
+
+  it("counts each standing deposit that fell in the range, cut at both ends", () => {
+    // 10 Feb, 10 Mar: two deposits. 10 Jan is before the range, 10 Apr after it.
+    expect(contributionsBetween(pension, none, standing, calendarDate(2026, 1, 10), calendarDate(2026, 4, 9))).toEqual(
+      ILS(5_000),
+    );
+    // The range ends on a deposit day: it counts. It starts on one: that one is
+    // already inside the opening balance, so it does not.
+    expect(contributionsBetween(pension, none, standing, calendarDate(2026, 2, 10), calendarDate(2026, 3, 10))).toEqual(
+      ILS(2_500),
+    );
+    // A range that only clips a month, missing its deposit day, counts nothing for it.
+    expect(contributionsBetween(pension, none, standing, calendarDate(2026, 2, 11), calendarDate(2026, 3, 9))).toEqual(
+      ILS(0),
+    );
+  });
+
+  it("reads the old amount before a change and the new one from it", () => {
+    // 10 Feb, 10 Mar at 2,500; 10 Apr, 10 May, 10 Jun at 2,800.
+    expect(contributionsBetween(pension, none, standing, calendarDate(2026, 1, 31), calendarDate(2026, 6, 30))).toEqual(
+      ILS(2 * 2_500 + 3 * 2_800),
+    );
+    expect(standingContributionOn(pension, standing, calendarDate(2026, 4, 9))?.monthly).toEqual(ILS(2_500));
+    expect(standingContributionOn(pension, standing, calendarDate(2026, 4, 10))?.monthly).toEqual(ILS(2_800));
+    expect(standingContributionOn(pension, standing, calendarDate(2025, 12, 31))).toBeNull();
+  });
+
+  it("falls on the month's last day when the month is shorter, and back on the 31st after", () => {
+    const fund = buildMapAccount("fund", {
+      name: "קרן השתלמות",
+      currency: "ILS",
+      bucket: "pension",
+      assetClass: "capital_market",
+      openedOn: calendarDate(2026, 1, 1),
+    });
+    const monthly = [recordStandingContribution(fund, calendarDate(2026, 1, 31), ILS(1_000))];
+    // 28 Feb and 31 Mar both fall in (27 Feb, 31 Mar].
+    expect(contributionsBetween(fund, none, monthly, calendarDate(2026, 2, 27), calendarDate(2026, 3, 31))).toEqual(
+      ILS(2_000),
+    );
+  });
+
+  it("adds Contributions noted beside updates in the range", () => {
+    const noted: readonly BalanceUpdate[] = [
+      { ...update(calendarDate(2026, 3, 1), 460_000), contribution: ILS(10_000) },
+      { ...update(calendarDate(2026, 5, 1), 480_000), contribution: ILS(4_000) },
+      // Another account's Contribution never counts.
+      { ...update(calendarDate(2026, 3, 2), 1, "someone-else"), contribution: ILS(99) },
+    ];
+    expect(contributionsBetween(pension, noted, [], calendarDate(2026, 2, 1), calendarDate(2026, 4, 1))).toEqual(
+      ILS(10_000),
+    );
+    expect(contributionsBetween(pension, noted, standing, calendarDate(2026, 2, 1), calendarDate(2026, 5, 1))).toEqual(
+      ILS(10_000 + 4_000 + 2_500 + 2_500 + 2_800),
+    );
+  });
+
+  it("stops when the Account closes", () => {
+    const closed = { ...pension, closedOn: calendarDate(2026, 3, 15) };
+    expect(contributionsBetween(closed, none, standing, calendarDate(2026, 1, 31), calendarDate(2026, 6, 30))).toEqual(
+      ILS(5_000),
+    );
+  });
+
+  it("is only a pension's or a קרן השתלמות's, in its currency, and never negative", () => {
+    const bank = buildMapAccount("bank", {
+      name: "עו\"ש",
+      currency: "ILS",
+      bucket: "liquid",
+      assetClass: "cash",
+      openedOn: calendarDate(2026, 1, 1),
+    });
+    expect(() => recordStandingContribution(bank, calendarDate(2026, 2, 1), ILS(100))).toThrow(
+      BalanceUpdateRefusedError,
+    );
+    expect(() => recordStandingContribution(pension, calendarDate(2026, 2, 1), money(100, "USD"))).toThrow(
+      BalanceUpdateRefusedError,
+    );
+    expect(() => recordStandingContribution(pension, calendarDate(2026, 2, 1), ILS(-1))).toThrow(
+      BalanceUpdateRefusedError,
+    );
+    expect(() => recordStandingContribution(pension, calendarDate(2025, 12, 1), ILS(1))).toThrow(
+      BalanceUpdateRefusedError,
+    );
+  });
+});
+
+describe("the first balance in a range", () => {
+  it("is the earliest update after the range opens", () => {
+    expect(firstBalanceWithin(pension, HISTORY, calendarDate(2026, 2, 1), calendarDate(2026, 12, 1))).toEqual({
+      amount: money(470_000_00, "ILS"),
+      on: calendarDate(2026, 4, 30),
+    });
+    expect(firstBalanceWithin(pension, HISTORY, calendarDate(2026, 8, 1), calendarDate(2026, 12, 1))).toBeNull();
   });
 });
