@@ -15,15 +15,13 @@ import {
   loadProjectValuations,
   loadProjects,
 } from "@/db/projects";
-import { loadSnapshots } from "@/db/snapshots";
+import { loadProjectTotalCosts } from "@/db/where-is-the-money";
 import {
   type Currency,
   type Money,
-  equals,
   format,
   isNegative,
   ratio,
-  subtract,
 } from "@/domain/money/money";
 import {
   type DealTerms,
@@ -39,13 +37,13 @@ import {
 } from "@/domain/projects/projects";
 import {
   type Account,
-  type Snapshot,
   VALUE_BASIS_LABELS,
-  canConvertWithin,
-  convertWithin,
-  findLine,
-  isUnmeasured,
 } from "@/domain/snapshot/snapshot";
+import {
+  type ProjectLineReading,
+  projectLine,
+  valuationSourceLabel,
+} from "@/domain/where-is-the-money/line-sources";
 import { dateKey, dateOf, formatDate } from "@/domain/time/calendar-date";
 import { requireHouseholdEmail } from "@/session";
 
@@ -163,11 +161,7 @@ export default async function ProjectPage({
             </div>
 
             <div className="space-y-2 px-1">
-              <MappingLine
-                reading={loaded.reading}
-                accounts={loaded.accounts}
-                snapshot={loaded.snapshot}
-              />
+              <MappingLine line={loaded.mapLine} />
               <Legend />
             </div>
 
@@ -193,8 +187,8 @@ type Loaded =
       person: Person | null;
       reading: ProjectReading;
       accounts: readonly Account[];
-      /** The most recent snapshot, for reading the project's account against it. */
-      snapshot: Snapshot | null;
+      /** What the Project's own line on מיפוי reads today. */
+      mapLine: ProjectLineReading | null;
       rate: DatedRate | null;
     }
   | { kind: "missing" }
@@ -206,7 +200,7 @@ async function loadPage(email: string, id: string): Promise<Loaded> {
     const project = findProject(projects, id);
     if (project === undefined) return { kind: "missing" };
 
-    const [person, legs, expenses, distributions, valuations, terms, accounts, snapshots, rate] =
+    const [person, legs, expenses, distributions, valuations, terms, accounts, totalCosts, rate] =
       await Promise.all([
         findPersonByEmail(email),
         loadFundingLegs(projects),
@@ -215,7 +209,7 @@ async function loadPage(email: string, id: string): Promise<Loaded> {
         loadProjectValuations(projects),
         loadDealTerms(),
         loadAccounts(),
-        loadSnapshots(),
+        loadProjectTotalCosts(projects),
         findLatestRate("USD", "ILS"),
       ]);
 
@@ -224,8 +218,12 @@ async function loadPage(email: string, id: string): Promise<Loaded> {
       person,
       reading: readProject({ project, legs, expenses, distributions, valuations, terms }),
       accounts,
-      // Newest first out of the database.
-      snapshot: snapshots[0] ?? null,
+      mapLine: projectLine({
+        project,
+        totalCost: totalCosts.get(project.id) ?? null,
+        valuations,
+        on: dateOf(new Date()),
+      }),
       rate,
     };
   } catch (error) {
@@ -379,73 +377,33 @@ function RateLine({ reading, today }: { reading: ProjectReading; today: DatedRat
 }
 
 /**
- * The one line that holds this screen against מיפוי: what the linked Account says
- * in the latest Snapshot, against what this project is worth.
- *
- * Nothing is written into the snapshot from here. A snapshot is taken by hand, and
- * this says which figure the hand should be writing.
+ * The one line that holds this screen against מיפוי: what the Project's own line
+ * reads there today — its latest Valuation, or its Total Cost before one is
+ * stated, or nothing yet. The Account named below stands aside on מיפוי, so the
+ * same money is never counted twice.
  */
-function MappingLine({
-  reading,
-  accounts,
-  snapshot,
-}: {
-  reading: ProjectReading;
-  accounts: readonly Account[];
-  snapshot: Snapshot | null;
-}) {
-  const { project, value } = reading;
-  const account = accounts.find((candidate) => candidate.id === project.accountId) ?? null;
-
-  if (account === null) {
-    return (
-      <p className="text-[13px] text-stone-500">
-        לא נבחר חשבון במיפוי שנושא את הפרוייקט הזה.{" "}
-        <SettingsLink projectId={project.id}>בחירת חשבון</SettingsLink>
-      </p>
-    );
-  }
-
-  const line = snapshot === null ? undefined : findLine(snapshot, account.id);
-  const expected: Money | null =
-    snapshot === null
-      ? value.amount
-      : canConvertWithin(snapshot, value.amount.currency, account.currency)
-        ? convertWithin(snapshot, value.amount, account.currency)
-        : null;
-
+function MappingLine({ line }: { line: ProjectLineReading | null }) {
   const head = (
     <>
-      במיפוי: <bdi className="font-medium">{account.name}</bdi>
+      ב<Link href="/where-is-the-money" className="underline underline-offset-4">מיפוי</Link>
     </>
   );
 
   return (
     <p className="text-[13px] text-stone-500">
       <span>{head} — </span>
-      {snapshot === null ? (
-        <>עדיין לא נלקח שום צילום.</>
-      ) : line === undefined ? (
-        <>החשבון אינו מופיע בצילום של {formatDate(snapshot.takenOn)}.</>
-      ) : isUnmeasured(line) ? (
-        <>בצילום של {formatDate(snapshot.takenOn)} החשבון עדיין לא נמדד.</>
-      ) : expected === null ? (
+      {line === null ? (
+        <>הפרוייקט עדיין לא התחיל, ולכן אין לו שורה.</>
+      ) : line.figure.kind === "none" || line.line === null ? (
+        <>לשורה של הפרוייקט עדיין אין סכום: העלות הכוללת מוקלדת בה פעם אחת.</>
+      ) : line.figure.kind === "valuation" ? (
         <>
-          הצילום של {formatDate(snapshot.takenOn)} אינו נושא שער שממיר{" "}
-          <bdi>{value.amount.currency}</bdi> ל־<bdi>{account.currency}</bdi>.
-        </>
-      ) : equals(line.balance, expected) ? (
-        <>
-          בצילום של {formatDate(snapshot.takenOn)} רשום{" "}
-          <bdi className="tabular">{format(line.balance)}</bdi> —{" "}
-          <span className="font-medium text-emerald-800">בדיוק השווי.</span>
+          השורה של הפרוייקט קוראת <bdi className="tabular">{format(line.line.amount)}</bdi> —{" "}
+          <bdi>{valuationSourceLabel(line.figure.valuation)}</bdi>.
         </>
       ) : (
         <>
-          בצילום של {formatDate(snapshot.takenOn)} רשום{" "}
-          <bdi className="tabular">{format(line.balance)}</bdi>, והשווי באותו שער הוא{" "}
-          <bdi className="tabular">{format(expected)}</bdi> — הפרש של{" "}
-          <bdi className="tabular font-medium">{format(subtract(line.balance, expected))}</bdi>.
+          השורה של הפרוייקט קוראת את העלות הכוללת, <bdi className="tabular">{format(line.line.amount)}</bdi>.
         </>
       )}
     </p>
@@ -1281,8 +1239,8 @@ function DefinitionPanel({
       <p className="mt-3 text-xs text-stone-500">
         מטבע הקופה (<bdi>{project.currency}</bdi>) אינו ניתן לשינוי — שינוי שלו היה משנה את המטבע של
         כל רגל וכל הוצאה שכבר נרשמו בו, ואת המשמעות של השער הרשום לצידן.{" "}
-        <Link href="/accounts" className="underline underline-offset-4">
-          ניהול החשבונות
+        <Link href="/where-is-the-money" className="underline underline-offset-4">
+          מיפוי
         </Link>
       </p>
     </section>

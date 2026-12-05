@@ -139,7 +139,12 @@ const ACCOUNTS: readonly [string, string, string, string, string, string, string
   [ACCOUNT.meteor6, "eden", "Meteor 6", "ILS", "cost", "property", 'נדל"ן', "2023-09-01"],
 ];
 
-// --- the snapshots ------------------------------------------------------------
+// --- the history ---------------------------------------------------------------
+//
+// Four dates the household typed its balances on (ADR 0007). Written as
+// `account_balances` rows, one per Account per date, never as Snapshots: those
+// tables are kept but no longer written. RSU and the Projects are left out — they
+// arrive as their own lines on מיפוי — so only the typed Accounts are here.
 
 interface SnapshotSpec {
   readonly id: string;
@@ -255,7 +260,7 @@ async function main(): Promise<void> {
     await client.query(`truncate ${DOMAIN_TABLES.join(", ")} cascade`);
 
     await loadAccounts(client);
-    await loadSnapshots(client);
+    await loadBalances(client);
     await loadHoldings(client);
     await loadProjects(client);
     await loadRsu(client);
@@ -277,7 +282,7 @@ async function main(): Promise<void> {
   const outcome = await importTheSheet();
 
   console.log(`accounts       ${ACCOUNTS.length}`);
-  console.log(`snapshots      ${SNAPSHOTS.length}`);
+  console.log(`balance dates  ${SNAPSHOTS.length}`);
   console.log(`projects       ${Object.keys(PROJECT).length}`);
   // The household lines the panel watches are created by the import above, so
   // flagging them has to come after it.
@@ -302,25 +307,25 @@ async function loadAccounts(client: pg.Client): Promise<void> {
   }
 }
 
-async function loadSnapshots(client: pg.Client): Promise<void> {
-  for (const snapshot of SNAPSHOTS) {
-    await client.query(
-      `insert into snapshots (id, taken_on, note, rsu_price_ten_thousandths, rsu_price_currency)
-       values ($1, $2::date, $3, $4, 'USD')`,
-      [snapshot.id, snapshot.takenOn, snapshot.note === "" ? null : snapshot.note, snapshot.sharePrice],
-    );
+/** Accounts whose value arrives as a line of its own on מיפוי, and is never typed. */
+const CARRIED_BY_LINES = new Set<string>([ACCOUNT.rsu, ACCOUNT.cgm1, ACCOUNT.cgm2, ACCOUNT.meteor6]);
 
+async function loadBalances(client: pg.Client): Promise<void> {
+  for (const snapshot of SNAPSHOTS) {
+    // The day's rate, as a placeholder rather than Bank of Israel's: a fetched
+    // שער יציג always wins over it (`source` null), and nothing is lost if one lands.
     await client.query(
-      `insert into snapshot_rates (snapshot_id, base, quote, rate) values ($1, 'USD', 'ILS', $2)`,
-      [snapshot.id, snapshot.rate],
+      `insert into fx_rates (base, quote, rate, as_of) values ('USD', 'ILS', $1, $2::date)
+       on conflict (base, quote, as_of) do nothing`,
+      [snapshot.rate, snapshot.takenOn],
     );
 
     for (const [accountId, amount] of snapshot.lines) {
+      if (CARRIED_BY_LINES.has(accountId)) continue;
       const currency = ACCOUNTS.find((account) => account[0] === accountId)?.[3];
       await client.query(
-        `insert into snapshot_lines (snapshot_id, account_id, amount_minor, currency, source, measured_on)
-         values ($1, $2, $3, $4, 'entered', $5::date)`,
-        [snapshot.id, accountId, amount, currency, snapshot.takenOn],
+        `insert into account_balances (account_id, "on", amount_minor, currency) values ($1, $2::date, $3, $4)`,
+        [accountId, snapshot.takenOn, amount, currency],
       );
     }
   }
@@ -357,10 +362,10 @@ async function loadHoldings(client: pg.Client): Promise<void> {
 
 async function loadProjects(client: pg.Client): Promise<void> {
   await client.query(
-    `insert into projects (id, name, currency, account_id, started_on) values
-       ($1, 'CGM 1',    'USD', $2, '2024-03-01'),
-       ($3, 'CGM 2',    'USD', $4, '2025-11-01'),
-       ($5, 'Meteor 6', 'ILS', $6, '2023-09-01')`,
+    `insert into projects (id, name, currency, account_id, started_on, total_cost_minor) values
+       ($1, 'CGM 1',    'USD', $2, '2024-03-01', 9908219),
+       ($3, 'CGM 2',    'USD', $4, '2025-11-01', 8200000),
+       ($5, 'Meteor 6', 'ILS', $6, '2023-09-01', 25000000)`,
     [PROJECT.cgm1, ACCOUNT.cgm1, PROJECT.cgm2, ACCOUNT.cgm2, PROJECT.meteor6, ACCOUNT.meteor6],
   );
 
@@ -487,10 +492,9 @@ async function loadAnnualReview(client: pg.Client): Promise<void> {
   // columns — those stay live off the ledger.
   await client.query(
     `insert into annual_reviews
-       (year, note, recorded_on, closing_snapshot_id,
+       (year, note, recorded_on,
         closing_usd_ils_rate, closing_share_price_ten_thousandths, closing_share_price_currency)
-     values (2025, 'השנה שבה CGM 2 הומר ועדיין לא הושקע', '2026-01-15', $1, 3.68, 1980000, 'USD')`,
-    [SNAPSHOT.dec2025],
+     values (2025, 'השנה שבה CGM 2 הומר ועדיין לא הושקע', '2026-01-15', 3.68, 1980000, 'USD')`,
   );
 
   // What somebody judged these to be worth at the close. Per ADR 0003 this never

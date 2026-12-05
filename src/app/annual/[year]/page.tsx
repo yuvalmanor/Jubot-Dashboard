@@ -1,3 +1,4 @@
+import type { Route } from "next";
 import Link from "next/link";
 
 import { AppHeader } from "@/components/app-header";
@@ -197,12 +198,12 @@ function NetWorthPanel({ reading }: { reading: AnnualReviewReading }) {
   return (
     <Section
       title="מיפוי הסגירה"
-      subtitle={netWorth === null ? undefined : `נלקח ב־${formatDate(netWorth.takenOn)}`}
+      subtitle={netWorth === null ? undefined : `כפי שעמד ב־${formatDate(netWorth.takenOn)}`}
     >
       {netWorth === null ? (
         <p className="mt-2 text-sm text-stone-600">
-          לא נבחר מיפוי שעליו נסגרה השנה. בלי קריאה אין שווי לסגירה, וזה מצב תקין —{" "}
-          {FROZEN_FACT_LABELS["closing-snapshot"]} נבחר למטה.
+          עד סוף השנה לא הוקלדה במיפוי אף יתרה, ולכן אין שווי לסגירה. ההיסטוריה מתחילה ביתרה
+          הראשונה שמוקלדת, וזה מצב תקין לשנה שנסגרה לפני כן.
         </p>
       ) : (
         <>
@@ -217,7 +218,7 @@ function NetWorthPanel({ reading }: { reading: AnnualReviewReading }) {
               <dt className="text-xs text-stone-500">הקריאה עצמה</dt>
               <dd className="mt-1 text-lg">
                 <Link
-                  href={`/snapshots/${netWorth.snapshotId}`}
+                  href={`/net-worth?snapshot=${netWorth.snapshotId}` as Route}
                   className="underline underline-offset-4"
                 >
                   {formatDate(netWorth.takenOn)} ←
@@ -242,8 +243,8 @@ function NetWorthPanel({ reading }: { reading: AnnualReviewReading }) {
           )}
 
           <p className="mt-3 text-xs text-stone-500">
-            הסכום מומר בשער של המיפוי עצמו ולא בשער שהוקפא כאן: קריאה ממשיכה להיקרא כפי שנקראה
-            ביום שנלקחה.
+            הסכום מומר בשער של יום הסגירה עצמו ולא בשער שהוקפא כאן, וכל חשבון נקרא ביתרה האחרונה
+            שהוקלדה לו עד אותו יום.
           </p>
         </>
       )}
@@ -436,7 +437,7 @@ function RsuPanel({ reading }: { reading: AnnualReviewReading }) {
 // --- the frozen facts themselves --------------------------------------------------
 
 function FrozenFactsPanel({ context }: { context: ReviewContext }) {
-  const { reading, snapshots } = context;
+  const { reading } = context;
   const { review } = reading;
 
   return (
@@ -455,21 +456,6 @@ function FrozenFactsPanel({ context }: { context: ReviewContext }) {
 
       <form action={saveFrozenFacts} className="mt-4 grid gap-4 sm:grid-cols-2">
         <input type="hidden" name="year" value={review.year} />
-
-        <Field label={FROZEN_FACT_LABELS["closing-snapshot"]}>
-          <select
-            name="closingSnapshotId"
-            defaultValue={review.closingSnapshotId ?? ""}
-            className="w-full rounded-lg bg-sunken px-3 py-2"
-          >
-            <option value="">— לא נבחר —</option>
-            {snapshots.map((snapshot) => (
-              <option key={snapshot.id} value={snapshot.id}>
-                {formatDate(snapshot.takenOn)}
-              </option>
-            ))}
-          </select>
-        </Field>
 
         <Field label={FROZEN_FACT_LABELS["closing-rate"]} note="USD/ILS. ריק = לא ידוע">
           <input

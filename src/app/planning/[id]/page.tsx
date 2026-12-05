@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { AppHeader } from "@/components/app-header";
-import { loadAccounts } from "@/db/accounts";
+import { loadHistory } from "@/app/where-is-the-money/history";
 import { loadCategories } from "@/db/categories";
 import { DatabaseNotConfiguredError } from "@/db/client";
 import { loadEarmarks } from "@/db/holdings";
@@ -19,7 +19,6 @@ import {
   loadScenarios,
 } from "@/db/planning";
 import { loadDealTerms, loadProjects } from "@/db/projects";
-import { loadSnapshots } from "@/db/snapshots";
 import {
   type Currency,
   type ExchangeRate,
@@ -230,8 +229,7 @@ async function loadPage(email: string, id: string, query: SearchParams): Promise
       ledger,
       categories,
       rate,
-      snapshots,
-      accounts,
+      history,
       earmarks,
       allocations,
       patterns,
@@ -246,8 +244,7 @@ async function loadPage(email: string, id: string, query: SearchParams): Promise
       loadLedger(),
       loadCategories(),
       findLatestRate("USD", "ILS"),
-      loadSnapshots(),
-      loadAccounts(),
+      loadHistory(),
       loadEarmarks(),
       loadAllocations(),
       loadPatterns(),
@@ -258,9 +255,10 @@ async function loadPage(email: string, id: string, query: SearchParams): Promise
     ]);
 
     const pace = currentPace(ledger, categories);
-    // Newest first out of the database. A figure that cannot be read is absent
+    // Newest first: today's reading of מיפוי. A figure that cannot be read is absent
     // rather than approximated: the seeded line then simply states its own date.
-    const snapshot = snapshots[0] ?? null;
+    const { accounts } = history;
+    const snapshot = history.snapshots[0] ?? null;
     let currentFreeLiquid: Money | null = null;
     if (snapshot !== null) {
       try {
@@ -807,7 +805,7 @@ function DefinitionPanel({
           </button>
           <p className="mt-2 text-xs text-stone-500">
             הסרת תרחיש מוחקת מחשבה ולא עובדה: נמחקים התרחיש, תוכנית המימון שלו, המקורות המתוכננים,
-            ההקצאות, הדפוס והתנאים שנדרסו בו — ושום רישום, צילום, חשבון או פרוייקט אינו נגיש מכאן
+            ההקצאות, הדפוס והתנאים שנדרסו בו — ושום רישום, יתרה, חשבון או פרוייקט אינו נגיש מכאן
             כדי להימחק איתם.{" "}
             <Link href="/projects" className="underline underline-offset-4">
               הפרוייקטים עצמם

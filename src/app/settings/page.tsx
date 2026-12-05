@@ -223,8 +223,8 @@ function ConcentrationPanel({
       {open.length === 0 ? (
         <p className="mt-3 text-sm text-stone-600">
           אין חשבונות פתוחים.{" "}
-          <Link href="/accounts" className="underline underline-offset-4">
-            הגדרת חשבון
+          <Link href="/where-is-the-money" className="underline underline-offset-4">
+            הוספת חשבון במיפוי
           </Link>{" "}
           קודמת לכל דבר אחר כאן.
         </p>
@@ -278,7 +278,7 @@ function MarketMovingPanel({
     <section className="rounded-card bg-surface shadow-card p-5 sm:p-6">
       <h2 className="text-[13px] font-medium text-stone-500">חשבונות שנעים עם השוק</h2>
       <p className="mt-1 text-sm text-stone-600">
-        שני צילומים רושמים מצב ולא תנועה, ולכן שום נתון אינו יכול לומר אם קרן עלתה או שהופקד לתוכה
+        שתי קריאות של המיפוי רושמות מצב ולא תנועה, ולכן שום נתון אינו יכול לומר אם קרן עלתה או שהופקד לתוכה
         כסף. זו ההכרעה היחידה בפירוק השינוי, והיא של משק הבית: מה שסומן כאן נקרא{" "}
         <span className="font-medium">תנועת שוק</span>, וכל שאר מה שזז נקרא{" "}
         <span className="font-medium">כסף שנוסף</span>. לא לסמן דבר זו עמדה — ממנה המערכת מתחילה.
@@ -287,8 +287,8 @@ function MarketMovingPanel({
       {open.length === 0 ? (
         <p className="mt-3 text-sm text-stone-600">
           אין חשבונות פתוחים.{" "}
-          <Link href="/accounts" className="underline underline-offset-4">
-            הגדרת חשבון
+          <Link href="/where-is-the-money" className="underline underline-offset-4">
+            הוספת חשבון במיפוי
           </Link>{" "}
           קודמת לכל דבר אחר כאן.
         </p>
@@ -456,19 +456,19 @@ function RsuAccountPanel({
         החשבון במיפוי שנושא את החזקת ה־<bdi>RSU</bdi>
       </h2>
       <p className="mt-1 text-sm text-stone-600">
-        אחרי שנבחר חשבון, היתרה שלו במיפוי <span className="font-medium">נגזרת</span> ואינה מוקלדת:
-        מספר המניות מגיע מההקצאות, ההבשלות והמכירות הרשומות, והמחיר למניה נרשם על הצילום עצמו — כמו
-        שער החליפין שלו. ההמרה לשקלים נעשית בשער של אותו צילום ובשום שער אחר.
+        במיפוי ה־<bdi>RSU</bdi> הוא שתי שורות שאיש אינו מקליד: מספר המניות מגיע מההקצאות, ההבשלות
+        והמכירות הרשומות, והמחיר הוא האחרון שנרשם בהבשלה או במכירה. החשבון שנבחר כאן אינו מוצג במיפוי,
+        כדי שאותו כסף לא ייספר פעמיים, ושווי נטו קורא את ה־<bdi>RSU</bdi> תחתיו.
       </p>
       <p className="mt-2 text-sm text-stone-600">
-        לא לבחור חשבון זו עמדה: משק הבית פשוט אינו עוקב אחרי ההחזקה במיפוי, ושום שורה לא נגזרת.
+        לא לבחור חשבון זו עמדה: שורות ה־<bdi>RSU</bdi> נספרות בכל מקרה, ורק אין חשבון ישן שמפנה להן מקום.
       </p>
 
       {open.length === 0 ? (
         <p className="mt-3 text-sm text-stone-600">
           אין חשבונות פתוחים.{" "}
-          <Link href="/accounts" className="underline underline-offset-4">
-            הגדרת חשבון
+          <Link href="/where-is-the-money" className="underline underline-offset-4">
+            הוספת חשבון במיפוי
           </Link>{" "}
           קודמת לכל דבר אחר כאן.
         </p>
@@ -497,7 +497,7 @@ function RsuAccountPanel({
         <p className="mt-3 text-sm text-stone-500">
           כרגע: <bdi className="font-medium text-stone-700">{named.name}</bdi> (
           {VALUE_BASIS_LABELS[named.valueBasis]} · <bdi>{named.currency}</bdi>).{" "}
-          <Link href="/snapshots" className="underline underline-offset-4">
+          <Link href="/where-is-the-money" className="underline underline-offset-4">
             מיפוי
           </Link>
         </p>
@@ -663,7 +663,7 @@ const DONE_MESSAGES: Record<string, string> = {
   concentration: "המעקב נשמר.",
   "market-moving": "הסימון נשמר. פירוק השינוי ייקרא לפיו, ויאמר על מה הוא נשען.",
   "gp-window": "החלון נשמר. אומדנים שכבר חושבו שומרים את החלון שבו נלקחו, ויסומנו ככאלה.",
-  "rsu-account": "החשבון נשמר. היתרה שלו במיפוי תיגזר מהמצב הרשום ומהמחיר שעל הצילום.",
+  "rsu-account": "החשבון נשמר. במיפוי הוא מפנה את מקומו לשתי שורות ה־RSU.",
   "tax-rates": "השיעורים נשמרו. כל מכירה תתומחר לפיהם, ותאמר אותם.",
   fees: "העמלות נשמרו. הן יורדות מהנטו, ולא מהבסיס החייב במס.",
 };

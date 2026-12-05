@@ -233,7 +233,6 @@ export function formatRate(rate: number): string {
 
 /** What a missing frozen fact is, in the household's own words. */
 export const FROZEN_FACT_LABELS: Record<FrozenFact, string> = {
-  "closing-snapshot": "המיפוי שעליו נסגרה השנה",
   "closing-rate": "שער הדולר בסגירה",
   "closing-share-price": "מחיר המניה בסגירה",
 };

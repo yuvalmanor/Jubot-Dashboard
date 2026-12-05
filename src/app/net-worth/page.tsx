@@ -3,13 +3,12 @@ import Link from "next/link";
 
 import { AppHeader } from "@/components/app-header";
 import { BasisNote } from "@/components/basis-note";
-import { loadAccounts } from "@/db/accounts";
 import { loadCategories } from "@/db/categories";
 import { DatabaseNotConfiguredError } from "@/db/client";
 import { loadLedger } from "@/db/ledger";
 import { type Person, findPersonByEmail } from "@/db/people";
 import { type HouseholdSettings, loadHouseholdSettings } from "@/db/settings";
-import { loadSnapshots } from "@/db/snapshots";
+import { loadHistory } from "@/app/where-is-the-money/history";
 import { type Categories } from "@/domain/categories/categories";
 import { type Ledger } from "@/domain/ledger/ledger";
 import { type Money, format, isNegative, isZero, negate } from "@/domain/money/money";
@@ -54,8 +53,9 @@ export const dynamic = "force-dynamic";
  * שווי נטו — the derived view over מיפוי.
  *
  * Nothing here is writable and no figure on this screen is stored. The trajectory
- * reads every snapshot at its own rate; exposure, allocation and concentration all
- * read one snapshot, named at the top, so no figure is ambiguous about which
+ * reads the history מיפוי keeps — every day a balance was typed, and today — each
+ * at that date's rate (ADR 0007); exposure, allocation and concentration all read
+ * one of those dates, named at the top, so no figure is ambiguous about which
  * reading it belongs to.
  *
  * Per ADR 0003 the recorded total holds cost-held assets at cost. The one panel
@@ -129,9 +129,8 @@ async function loadPage(email: string, wanted: string | undefined): Promise<Load
         reason: `הכתובת ${email} אינה משויכת לאף אדם בטבלת people. יש לעדכן את שתי הכתובות במסד (ראו README).`,
       };
     }
-    const [accounts, snapshots, settings, ledger, categories] = await Promise.all([
-      loadAccounts(),
-      loadSnapshots(),
+    const [{ accounts, snapshots }, settings, ledger, categories] = await Promise.all([
+      loadHistory(),
       loadHouseholdSettings(),
       loadLedger(),
       loadCategories(),
@@ -159,11 +158,12 @@ function NetWorthView({ loaded, openingId }: { loaded: LoadedOk; openingId: stri
   if (current === null) {
     return (
       <p className="rounded-card bg-surface shadow-card p-5 text-stone-600">
-        אין עדיין צילומים, ולכן אין ממה לגזור שווי נטו.{" "}
-        <Link href="/snapshots" className="underline underline-offset-4">
-          לקיחת הצילום הראשון
-        </Link>{" "}
-        היא הצעד הראשון.
+        עדיין לא הוקלדה אף יתרה, ולכן אין ממה לגזור שווי נטו. ההיסטוריה מתחילה ביתרה הראשונה
+        שמוקלדת ב
+        <Link href="/where-is-the-money" className="underline underline-offset-4">
+          מיפוי
+        </Link>
+        .
       </p>
     );
   }
@@ -237,8 +237,8 @@ function NetWorthView({ loaded, openingId }: { loaded: LoadedOk; openingId: stri
       ) : (
         <div className="rounded-lg bg-amber-50 p-4">
           <p className="text-sm text-amber-900">
-            לצילום של {formatDate(current.takenOn)} אין שער <bdi>USD/ILS</bdi>, ולכן אין דרך לרכז אותו
-            לשקלים. חשיפה, הקצאה וריכוזיות נקראות מצילום אחד — יש לבחור צילום אחר.
+            לתאריך {formatDate(current.takenOn)} אין שער <bdi>USD/ILS</bdi> שמור, ולכן אין דרך לרכז אותו
+            לשקלים. חשיפה, הקצאה וריכוזיות נקראות מתאריך אחד — יש לבחור תאריך אחר.
           </p>
         </div>
       )}
@@ -263,11 +263,8 @@ function SnapshotPicker({
   return (
     <section className="rounded-card bg-surface shadow-card px-5 py-3">
       <p className="text-sm text-stone-600">
-        החשיפה, ההקצאה והריכוזיות נקראות מהצילום של{" "}
-        <Link href={`/snapshots/${current.id}` as Route} className="font-medium underline-offset-4 hover:underline">
-          {formatDate(current.takenOn)}
-        </Link>
-        . המסלול נקרא מכל ההיסטוריה.
+        החשיפה, ההקצאה והריכוזיות נקראות מהמיפוי כפי שעמד ב־
+        <span className="font-medium">{formatDate(current.takenOn)}</span>. המסלול נקרא מכל ההיסטוריה.
       </p>
 
       {snapshots.length < 2 ? null : (
@@ -308,7 +305,7 @@ function TrajectoryPanel({
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h2 className="text-[13px] font-medium text-stone-500">שווי נטו לאורך זמן</h2>
         <p className="text-xs text-stone-500">
-          כל נקודה מחושבת בשער של הצילום שלה, ולכן הקו אינו מצייר את עצמו מחדש כששער היום זז.
+          כל נקודה מחושבת בשער של התאריך שלה, ולכן הקו אינו מצייר את עצמו מחדש כששער היום זז.
         </p>
       </div>
 
@@ -321,12 +318,12 @@ function TrajectoryPanel({
       )}
 
       <div className="mt-4">
-        <TrajectoryChart points={points} label="שווי נטו בכל צילום, מהישן לחדש" />
+        <TrajectoryChart points={points} label="שווי נטו בכל תאריך, מהישן לחדש" />
       </div>
 
       <div className="mt-4 overflow-x-auto">
         <table className="w-full text-sm">
-          <caption className="sr-only">שווי נטו בכל צילום</caption>
+          <caption className="sr-only">שווי נטו בכל תאריך</caption>
           <thead className="text-xs text-stone-500">
             <tr className="border-b border-line">
               <th scope="col" className="py-2 text-start font-medium">
@@ -356,7 +353,7 @@ function TrajectoryPanel({
                 </th>
                 <td className="py-2 text-end">
                   {point.total === null ? (
-                    <span className="text-stone-400">אין שער בצילום</span>
+                    <span className="text-stone-400">אין שער לתאריך</span>
                   ) : (
                     <bdi className="tabular">{format(point.total)}</bdi>
                   )}
@@ -386,7 +383,7 @@ function ChangeCell({ point }: { point: NetWorthPoint }) {
         {format(point.change)}
       </bdi>
       {point.sameRate ? null : (
-        <span className="ms-2 text-xs text-amber-800" title="השער השתנה בין שני הצילומים">
+        <span className="ms-2 text-xs text-amber-800" title="השער השתנה בין שני התאריכים">
           שער שונה
         </span>
       )}
@@ -415,14 +412,14 @@ function ReconciliationPanel({ reconciliation }: { reconciliation: Reconciliatio
 
       {saving === null || residual === null ? (
         <p className="mt-3 text-sm text-stone-600">
-          התקופה בין שני הצילומים אינה מכילה אף חודש שלם, והמאזן נרשם בחודשים. אין חודש לקרוא ממנו,
+          התקופה בין שני התאריכים אינה מכילה אף חודש שלם, והמאזן נרשם בחודשים. אין חודש לקרוא ממנו,
           ולכן אין מול מה להשוות — וזה נאמר במקום להשוות מול חצי חודש שאיש לא רשם.
         </p>
       ) : (
         <>
           <div className="mt-3 grid gap-4 sm:grid-cols-3">
             <div>
-              <p className="text-xs text-stone-500">כסף שנוסף — מהצילומים</p>
+              <p className="text-xs text-stone-500">כסף שנוסף — מהמיפוי</p>
               <bdi className="tabular block text-2xl font-semibold">
                 {format(reconciliation.moneyAdded)}
               </bdi>
@@ -549,7 +546,7 @@ function DecompositionPanel({ decomposition }: { decomposition: ChangeDecomposit
         </bdi>
         <p className="text-xs text-stone-500">
           מ־<bdi className="tabular">{format(decomposition.openingTotal)}</bdi> ל־
-          <bdi className="tabular">{format(decomposition.closingTotal)}</bdi>, כל צד בשער של הצילום
+          <bdi className="tabular">{format(decomposition.closingTotal)}</bdi>, כל צד בשער של התאריך
           שלו
         </p>
       </div>
@@ -630,7 +627,7 @@ function DecompositionPanel({ decomposition }: { decomposition: ChangeDecomposit
       </div>
 
       <p className="mt-3 text-sm text-stone-500">
-        שני צילומים רושמים מצב ולא תנועה, ולכן החלוקה בין תנועת שוק לכסף שנוסף אינה נמדדת אלא נקבעת:
+        שתי קריאות רושמות מצב ולא תנועה, ולכן החלוקה בין תנועת שוק לכסף שנוסף אינה נמדדת אלא נקבעת:
         חשבון שלא סומן כנע עם השוק — כל מה שזז בו נקרא כסף שנוסף, וחשבון המוחזק בעלות אינו יכול
         לנוע עם שוק כלל (ADR 0003).{" "}
         <Link href="/settings" className="underline underline-offset-4">
@@ -639,7 +636,7 @@ function DecompositionPanel({ decomposition }: { decomposition: ChangeDecomposit
         {counts.carried === 0 ? null : (
           <>
             {" "}
-            · <bdi className="tabular">{counts.carried}</bdi> שורות נגררו ולא נמדדו בתאריך הצילום
+            · <bdi className="tabular">{counts.carried}</bdi> שורות נגררו ולא נמדדו בתאריך הקריאה
           </>
         )}
         {counts.unmeasured === 0 ? null : (
@@ -693,15 +690,15 @@ function NoDecompositionPanel({
     <section className="rounded-card bg-surface shadow-card p-5 text-sm text-stone-600">
       {snapshots.length < 2 || earlier === null ? (
         <>
-          שינוי הוא מה שקרה בין שתי קריאות, ולצילום הזה אין קריאה שקדמה לו.{" "}
-          <Link href="/snapshots" className="underline underline-offset-4">
-            הצילום הבא
+          שינוי הוא מה שקרה בין שתי קריאות, ולתאריך הזה אין קריאה שקדמה לו.{" "}
+          <Link href="/where-is-the-money" className="underline underline-offset-4">
+            עדכון יתרה ביום אחר
           </Link>{" "}
           הוא מה שיהפוך את המסלול הזה לפירוק.
         </>
       ) : (
         <>
-          לאחד משני הצילומים — של {formatDate(earlier.takenOn)} או שלאחריו — אין שער לכל מטבע שהוא
+          לאחד משני התאריכים — {formatDate(earlier.takenOn)} או זה שאחריו — אין שער לכל מטבע שהוא
           מחזיק, ולכן אין דרך לפרק את השינוי ביניהם בלי לשאול שער מבחוץ. פירוק כזה היה מספר שאיש
           לא מדד.
         </>
@@ -951,7 +948,7 @@ function AppreciationPanel({ range }: { range: AppreciationRange }) {
       </p>
 
       {range.assets.length === 0 ? (
-        <p className="mt-2 text-sm text-stone-500">אין בצילום הזה נכסים המוחזקים בעלות.</p>
+        <p className="mt-2 text-sm text-stone-500">אין בתאריך הזה נכסים המוחזקים בעלות.</p>
       ) : (
         <ul className="mt-3 divide-y divide-line border-t border-line">
           {range.assets.map((asset) => (
@@ -1029,7 +1026,7 @@ function ConcentrationPanel({ concentration }: { concentration: Concentration })
 
       {concentration.missing.length === 0 ? null : (
         <p className="mt-3 text-sm text-amber-800">
-          <bdi className="tabular">{concentration.missing.length}</bdi> חשבונות שסומנו למעקב אינם בצילום
+          <bdi className="tabular">{concentration.missing.length}</bdi> חשבונות שסומנו למעקב אינם במיפוי של התאריך
           הזה, ולכן אינם נספרים בו — הם לא נקראים כאפס.
         </p>
       )}

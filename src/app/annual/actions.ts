@@ -14,7 +14,8 @@ import {
 } from "@/db/annual";
 import { findPersonByEmail } from "@/db/people";
 import { loadProjects } from "@/db/projects";
-import { findSnapshot, loadSnapshotHeaders } from "@/db/snapshots";
+import { loadRsuRecords } from "@/db/rsu";
+import { loadUsdRateHistory } from "@/db/where-is-the-money";
 import {
   type AnnualReview,
   InvalidAnnualReviewError,
@@ -36,15 +37,18 @@ import {
   InvalidSharePriceError,
   parseSharePriceInput,
 } from "@/domain/rsu/rsu-position";
-import { compareDates, dateOf } from "@/domain/time/calendar-date";
+import { dateOf } from "@/domain/time/calendar-date";
+import { rateOn } from "@/domain/where-is-the-money/rate-history";
+import { knownPriceOn } from "@/domain/where-is-the-money/restatement";
 import { requireHouseholdEmail } from "@/session";
 
 /**
  * Writing the סיכום שנתי — and it writes very little, on purpose.
  *
  * Per ADR 0002 the only things stored are the facts the closing day alone could
- * supply: which reading the year closed on, the rate, the share price, and the
- * valuations placed on the projects. There is no action here that writes a
+ * supply: the rate, the share price, and the valuations placed on the projects.
+ * Which reading the year closed on is not one of them any more: מיפוי keeps its
+ * history, so the closing reading is restated on the day (ADR 0007). There is no action here that writes a
  * הכנסות figure, a חיסכון figure or a net-worth total, because every one of them
  * is recomputed from records that still exist — a review that stored them would
  * be a second copy of the ledger, going stale behind the first correction.
@@ -170,36 +174,25 @@ async function reviewFrom(form: FormData): Promise<AnnualReview> {
 
 /**
  * The facts the closing day supplied, proposed from what the household already
- * recorded: the last מיפוי taken on or before 31 December, and the rate and share
- * price that reading was taken at.
+ * recorded: the Bank of Israel rate stored on or before 31 December, and the
+ * share price last recorded on the RSU page by then.
  *
  * They are proposals and not derivations — every one of them stays editable, and
- * the review stores its own copy. A rate read off a reading two weeks before the
- * close is the household's best record of the closing rate, and it is far better
- * than a blank field somebody fills from memory a year later.
+ * the review stores its own copy. A rate from a few days before the close is the
+ * household's best record of the closing rate, and it is far better than a blank
+ * field somebody fills from memory a year later.
  */
 async function seedFrom(year: number): Promise<{
-  snapshotId: string | null;
   rate: ExchangeRate | null;
   price: SharePrice | null;
 }> {
   try {
     const closing = closesOn(year);
-    const headers = await loadSnapshotHeaders();
-    // Newest first out of the database: the first one not after the close is the
-    // reading the year ended on.
-    const header = headers.find((candidate) => compareDates(candidate.takenOn, closing) <= 0);
-    if (header === undefined) return { snapshotId: null, rate: null, price: null };
-
-    const snapshot = await findSnapshot(header.id);
-    const stored =
-      snapshot?.rates.find((rate) => rate.from === "USD" && rate.to === "ILS") ?? null;
-
-    return { snapshotId: header.id, rate: stored, price: header.rsuPrice };
+    const [rates, rsu] = await Promise.all([loadUsdRateHistory(), loadRsuRecords()]);
+    return { rate: rateOn(rates, closing)?.rate ?? null, price: knownPriceOn(rsu, closing)?.price ?? null };
   } catch {
-    // A reading that cannot be loaded seeds nothing. The review is created either
-    // way — a year is still a year with no מיפוי behind it.
-    return { snapshotId: null, rate: null, price: null };
+    // What cannot be loaded seeds nothing. The review is created either way.
+    return { rate: null, price: null };
   }
 }
 
@@ -213,7 +206,6 @@ export async function createAnnualReview(form: FormData): Promise<void> {
       year: yearFrom(form),
       note: readText(form, "note"),
       recordedOn: dateOf(new Date()),
-      closingSnapshotId: seeded.snapshotId,
       closingRate: seeded.rate,
       closingSharePrice: seeded.price,
     });
@@ -235,14 +227,13 @@ export async function saveFrozenFacts(form: FormData): Promise<void> {
 
   await run(Number.isInteger(year) ? year : null, async () => {
     const existing = await reviewFrom(form);
-    const snapshotId = readText(form, "closingSnapshotId").trim();
 
     await saveAnnualReview(
       buildAnnualReview({
         year: existing.year,
         recordedOn: existing.recordedOn,
         note: readText(form, "note"),
-        closingSnapshotId: snapshotId.length === 0 ? null : snapshotId,
+        closingSnapshotId: existing.closingSnapshotId,
         closingRate: rateFrom(form, "closingRate"),
         closingSharePrice: sharePriceFrom(form, "closingSharePrice", "sharePriceCurrency"),
         valuations: existing.valuations,

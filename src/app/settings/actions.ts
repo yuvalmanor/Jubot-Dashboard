@@ -145,8 +145,8 @@ async function run(work: () => Promise<Outcome>): Promise<never> {
   revalidatePath("/rsu");
   // The dashboard carries the reconciliation, which reads the marks below.
   revalidatePath("/");
-  // The מיפוי screens derive the RSU line from the account named below.
-  revalidatePath("/snapshots");
+  // מיפוי steps the account named below aside for the RSU lines.
+  revalidatePath("/where-is-the-money");
   backTo(outcome);
 }
 

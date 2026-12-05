@@ -4,7 +4,7 @@ import type { Route } from "next";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
-import { loadAccounts } from "@/db/accounts";
+import { loadHistory } from "@/app/where-is-the-money/history";
 import { loadEarmarks } from "@/db/holdings";
 import { findPersonByEmail } from "@/db/people";
 import { executeFundingPlan } from "@/db/plan-execution";
@@ -27,7 +27,6 @@ import {
   updateScenario,
 } from "@/db/planning";
 import { loadProjects } from "@/db/projects";
-import { loadSnapshots } from "@/db/snapshots";
 import {
   type Currency,
   type ExchangeRate,
@@ -220,19 +219,15 @@ const FREE_LIQUID_SOURCE = "כסף נזיל פנוי";
  * *seeded* source, stamped with the reading's own date. It stays editable, because a
  * plan is a what-if; what it is not is a figure of unknown vintage.
  *
- * Anything missing is silence: no snapshot, no liquid accounts, a snapshot with no
- * rate for a currency it holds, or free liquid money of nought or less all seed
+ * Anything missing is silence: no balance typed yet, no liquid accounts, a reading
+ * with no rate for a currency it holds, or free liquid money of nought or less all seed
  * nothing. A scenario with no seeded source is still a scenario.
  */
 async function seedFrom(scenarioId: string): Promise<boolean> {
   try {
-    const [snapshots, accounts, earmarks] = await Promise.all([
-      loadSnapshots(),
-      loadAccounts(),
-      loadEarmarks(),
-    ]);
+    const [{ snapshots, accounts }, earmarks] = await Promise.all([loadHistory(), loadEarmarks()]);
 
-    // Newest first out of the database: the current position is the latest reading.
+    // Newest first: the current position is today's reading of מיפוי.
     const snapshot = snapshots[0];
     if (snapshot === undefined) return false;
 

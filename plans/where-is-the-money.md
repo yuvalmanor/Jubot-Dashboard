@@ -272,16 +272,16 @@ The page can now tell money put in apart from money earned.
 
 ### Acceptance criteria
 
-- [ ] The Restatement Adapter, for a given date, reproduces each Account's balance as of
+- [x] The Restatement Adapter, for a given date, reproduces each Account's balance as of
       that date, at that date's rate. A balance typed in March and read in June converts at
       June's rate. This is covered by tests.
-- [ ] The derived old category (liquid / investments / pension / property) is right for
+- [x] The derived old category (liquid / investments / pension / property) is right for
       every Bucket and Asset Class pair. This is covered by tests.
-- [ ] שווי נטו, the Annual Review and the reconciliation render from the new history with
+- [x] שווי נטו, the Annual Review and the reconciliation render from the new history with
       no change to their analytics.
-- [ ] `/snapshots`, its sub-pages and `/accounts` redirect to `/where-is-the-money`. No
+- [x] `/snapshots`, its sub-pages and `/accounts` redirect to `/where-is-the-money`. No
       navigation links to them remain.
-- [ ] No screen contains "צילום" or "Snapshot".
-- [ ] The Snapshot tables and their rows are still present and unmodified.
-- [ ] Verified in the browser: שווי נטו shows a trajectory built from balances typed on the
+- [x] No screen contains "צילום" or "Snapshot".
+- [x] The Snapshot tables and their rows are still present and unmodified.
+- [x] Verified in the browser: שווי נטו shows a trajectory built from balances typed on the
       new page.

@@ -336,7 +336,7 @@ describe("an annual review holds a year and the facts nothing can reconstruct", 
     expect(bare.closingSnapshotId).toBeNull();
     expect(bare.closingRate).toBeNull();
     expect(bare.closingSharePrice).toBeNull();
-    expect(missingFacts(bare)).toEqual(["closing-snapshot", "closing-rate", "closing-share-price"]);
+    expect(missingFacts(bare)).toEqual(["closing-rate", "closing-share-price"]);
     expect(missingFacts(review())).toEqual([]);
   });
 

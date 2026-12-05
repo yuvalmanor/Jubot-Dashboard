@@ -519,8 +519,7 @@ which date it is from. `BOI_RATE_URL` overrides the source, which is how a failu
 exercised locally.
 
 Bucket and Asset Class are new columns on `accounts`. `category` is still written, derived
-from them by a trigger, so the old screens below keep reading every Account until they
-retire. They are still reachable but no longer linked from the home page.
+from them by a trigger (`derivedCategory` is the same table in the domain).
 
 Three kinds of line are not typed as a balance:
 
@@ -539,7 +538,8 @@ Three kinds of line are not typed as a balance:
 
 The Account a Project names (`projects.account_id`) and the RSU holding Account
 (`rsu.holding_account_id`) are left off מיפוי, because those lines now carry their value. They
-are not closed, so the old screens still read them.
+are not closed: the history below reads each Project's and the RSU line under those ids, so
+the settings that name them keep finding them.
 
 **Contributions and returns.** A פנסיוני Account carries a standing monthly Contribution
 (`standing_contributions`, keyed by Account and effective date). It is asked for, optionally,
@@ -567,133 +567,53 @@ shape it:
 - RSU is left out with a note: the RSU page keeps no value for a past date. The domain
   already reads its vests and sales as Contributions.
 
-## מיפוי
+### History feeds the rest of the app
 
-`src/domain/snapshot` holds Accounts and Snapshots. An Account is *where* value is held —
-a Person, a native currency, a Value Basis, a קטגוריה and a סוג נכס. It never holds an
-amount: how much is in it is a fact with a date on it, and that is what a Snapshot is for.
-`/accounts` defines them and `/snapshots` reads them.
+The figures typed on מיפוי are the only history there is. `restatement.ts` (the Restatement
+Adapter) builds, for any date, the Snapshot shape the analytics were written against: every
+Account's latest balance on or before the date (Positions summed), each Project's latest
+Valuation or else its Total Cost, RSU, and that date's own rate (`rateOn`), never the rate of
+the day a figure was typed. An Account with no figure by the date has no line, not a zero
+one, and one closed on the date is gone that day. The reading is named by its date
+(`/net-worth?snapshot=2026-06-30`).
 
-Three rules do the work, and each exists because the spreadsheet broke without it:
+- **RSU on a past date** is the shares the RSU page's position held on that date at the latest
+  sale or vest price recorded on or before it (decided 2026-12-05), so the trajectory does not
+  jump when today's RSU lines appear.
+- **The old category** is `derivedCategory(bucket, assetClass)`. A typed Account reads as a
+  market figure unless it is real estate, and a Project reads at cost until a Valuation gives it
+  that Valuation's basis.
+- **Which dates.** `src/app/where-is-the-money/history.ts` gathers the sources once and reads
+  every day a balance or a Position amount was typed, plus today. History begins with the
+  first typed balance. Nothing is migrated from the Snapshot tables.
 
-- **A snapshot is complete by construction.** Taking one seeds a line for every Account open
-  on its date, carried forward from the previous snapshot, so restating means correcting
-  what changed rather than re-typing everything — and no account can be left out by being
-  forgotten. An Account defined *after* a snapshot was taken is reported on that snapshot as
-  missing rather than quietly absent, and can be added as a never-measured row.
-- **Every figure says whether it was measured.** A line is `entered` — someone stated it for
-  this snapshot's date — or `carried`, and `measuredOn` names the day it was last actually
-  stated. A pension untouched for five months reads *נגרר — נמדד לאחרונה ב־31 בינואר* rather
-  than as a measured flat line. Changing a figure records it as measured; resubmitting the
-  form unchanged does not, because re-sending a form is not a measurement. The `נמדד`
-  checkbox is how an unchanged figure is confirmed as one.
-- **One rate per snapshot.** Each snapshot carries its own `USD/ILS` rate and every
-  conversion inside it uses that and nothing else. The same $100,000 reads as 365,000₪ in
-  the January snapshot and 320,000₪ in the July one, and neither moves when today's rate
-  does — the direct fix for the sheet's hardcoded 3.602. `convertWithin` is the only
-  conversion path, and it throws rather than reaching for a rate from elsewhere.
+שווי נטו, the home page's reconciliation, the Annual Review, the planning board's free-liquid
+seed and the Project page all read through it, and their own analytics are unchanged. The
+Annual Review restates 31 December (or today while the year is open). Its closing rate and
+share price are seeded from the stored Bank of Israel rate and the RSU page's last recorded
+price, and which reading the year closed on is no longer a frozen fact.
 
-Balances are held in the account's own currency and never pre-converted; `snapshotReadings`
-is the read path that needs no rate at all, and `convertedReadings` is the one that restates
-them. Rollups run off the Account's own קטגוריה (נזילות / השקעות / פנסיה / נדל"ן, a closed
-set, because a rollup over free text is a typo away from being wrong) and its סוג נכס, and
-each bucket opens onto exactly the readings its total was computed from. Every bucket also
-states how many of its figures were carried rather than measured.
+### The first מיפוי, retired
 
-Closing an account is a lifespan (`closed_on`), never a delete: a closed account drops out
-of later snapshots and keeps resolving in every snapshot it already appears in. Its currency
-is not editable at all — changing it would re-denominate every figure already recorded
-against it.
-
-### The שקל and the דולר tables
-
-`currencyTable` is one function; the שקל table and the דולר table are it with a different
-argument. Neither is stored and neither has an input in it, so the sheet's failure — the
-pension reading 519,088 in one table and 450,376 in the other — has nowhere to happen. The
-one editable surface is the restatement form, in the account's own currency, once.
-
-Both directions run off the snapshot's single rate. Reading shekels back as dollars divides
-by the stored rate rather than multiplying by an inverse of it (`convertBack`), because an
-inverse rounded to a few decimals *is* a second rate, and two rates for one pair is exactly
-how two tables drift apart. `canConvertWithin` is the question "can this snapshot restate
-that pair at all"; `hasRateWithin` stays the narrower "is the rate quoted in this direction",
-and only the display of the stored quote uses it.
-
-Every total on the screen states what it is made of: `basisSplitOf` divides it into שווי
-שוק, עלות and הערכה with each one's share, for the snapshot as a whole and for every rollup
-bucket. Per [ADR 0003](docs/adr/0003-illiquid-assets-are-held-at-cost.md) a cost-held asset
-is never re-valued, so a total that does not say how much of itself is cost is claiming to
-know more than it does. A share of nothing prints as nothing rather than as 0%.
-
-### Browsing the history, and comparing two
-
-`/snapshots` lists the complete history by date, newest first, each row with its own total
-at its own rate. A snapshot is a reading in a series, so the series is walkable from inside
-one: `/snapshots/[id]` carries the previous and next dates and a link straight to the
-comparison with the previous.
-
-`/snapshots/compare` puts any two side by side. Two rules keep it honest:
-
-- **Per-account differences are in the account's own currency.** Subtracting two converted
-  figures taken at different rates mixes what the money did with what the shekel did.
-  Separating those is the decomposition's work, so this screen shows a figure no rate can
-  distort, says outright when the two snapshots' rates differ, and links to the decomposition
-  of exactly that pair.
-- **A row that carried is never presented as a measurement.** `ComparisonKind` says which of
-  five things a row is — measured, carried, unmeasured on one side, opened, closed — and it
-  is orthogonal to whether the figure moved: a July row carrying April's pension against a
-  January reading has changed *and* was not measured, and reads as both. A side nobody ever
-  measured is a placeholder, so there is no difference to state and none is invented.
-
-Argument order does not matter: the earlier date is always the *before*, so a comparison
-cannot read backwards by accident.
-
-### החזקות and ייעודים
-
-`src/domain/snapshot/holdings.ts` holds the two claims on what is inside an Account. They
-look alike and are opposites.
-
-A **Position** (החזקה) says what the money is invested in — `1159235 ACWI`. It carries no
-amount, deliberately: how much an account holds is a fact with a date on it, and the
-Snapshot is where dated facts live. A figure stored beside it would drift from the snapshot
-exactly the way the sheet's two currency tables drifted from each other. An account held at
-cost is refused one outright — per [ADR 0003](docs/adr/0003-illiquid-assets-are-held-at-cost.md)
-nothing in it is priced, so there is no composition to state.
-
-An **Earmark** (ייעוד) says what the money is promised to — קרן חירום's claim inside the
-liquid account. It *is* an amount and it is fixed, held in the account's own currency by a
-composite foreign key rather than by a check anyone can forget. Spending the account down
-does not shrink the claim; it makes it **underfunded**, and the shortfall is the figure
-worth seeing. Releasing one is a lifespan, so a snapshot taken while the claim stood keeps
-reading as it did, and one declared in 2026 never appears on a 2025 reading.
-
-Both are defined on `/accounts`. Whether a claim is *funded* is read on `/snapshots/[id]`,
-against that snapshot's own figures, and three rules keep it honest:
-
-- **The comparison is in the account's own currency**, so no rate can turn a shortfall into
-  a surplus.
-- **An account nobody ever measured is `unmeasured`, not underfunded.** A placeholder is not
-  a shortfall.
-- **Claims on one account are assessed together**, because they compete for the same money.
-  Two 80,000₪ promises against 100,000₪ are jointly short, and nothing here invents a
-  priority that would make one of them whole at the other's expense.
-
-`freeLiquid` answers what is actually available: the נזילות bucket less what is promised out
-of it. A claim on an account in another bucket is spoken for out of *that* bucket and does
-not reduce it. The claim is subtracted whole even where its backing is short — what was
-promised is what was promised — and the unbacked part is reported beside it rather than
-written off. The figure goes negative rather than clamping, because a promise with nothing
-behind it is a fact and not a zero.
+The first מיפוי was a history of Snapshots that had to be taken and then filled in
+([ADR 0007](docs/adr/0007-where-is-the-money-keeps-dated-balances-per-account.md)). Its
+screens — `/snapshots`, a snapshot's page, the comparison and `/accounts` — are gone. Their
+routes redirect to `/where-is-the-money` (`next.config.ts`). The `snapshots`,
+`snapshot_rates` and `snapshot_lines` tables, and `annual_reviews.closing_snapshot_id`, are
+still in the database, untouched, and nothing writes them. `src/domain/snapshot` stays,
+because the Snapshot shape is what the analytics read. Earmarks (ייעודים) lost their editing
+screen with `/accounts`; the ones already recorded still count in the planning board's free
+liquid money.
 
 ## שווי נטו
 
-`src/domain/networth/net-worth-analytics.ts` is the derived view over the snapshot history,
-and `/net-worth` renders it. Nothing on that screen is writable and no figure there is
-stored. One control names the snapshot everything but the trajectory is read from, so no
+`src/domain/networth/net-worth-analytics.ts` is the derived view over מיפוי's history, read
+as restatements (above), and `/net-worth` renders it. Nothing on that screen is writable and no figure there is
+stored. One control names the reading everything but the trajectory is read from, so no
 figure is ambiguous about which reading it belongs to.
 
-- **The trajectory** is every snapshot's total at *its own* rate, so the line does not
-  redraw itself when today's rate moves. A snapshot carrying no rate for a currency it holds
+- **The trajectory** is every reading's total at *its own* date's rate, so the line does not
+  redraw itself when today's rate moves. A reading with no rate for a currency it holds
   has no point at all: the line breaks there rather than plotting a total that quietly
   dropped the dollar accounts. Each row states how many of its lines were measured on the
   day, and a change across two different rates is labelled as such — separating what the
@@ -701,7 +621,7 @@ figure is ambiguous about which reading it belongs to.
 - **Exposure is what an asset *is*.** It is grouped by each Account's own currency and never
   by how the money that bought it was funded. A $104,000 stake is fully exposed even if two
   thirds of it began as shekels — the funding history is not consulted, and could not be:
-  nothing in a Snapshot records it.
+  nothing in a reading records it.
 - **Allocation states its target.** Every קטגוריה gets a row whether or not it holds
   anything, because a bucket targeted at 30% and holding nothing is the largest deviation
   the portfolio can have. A bucket with no target reads *לא נקבע יעד* rather than as a target
@@ -719,7 +639,7 @@ figure is ambiguous about which reading it belongs to.
   `1.15927407430000000000` and not a float near it.
 - **Concentration is named by account id**, not matched on a name, so renaming the Apple RSU
   account cannot make the concentration quietly read as zero. An account marked for the
-  watch but absent from the snapshot is reported rather than counted as nothing.
+  watch but absent from the reading is reported rather than counted as nothing.
 
 ### What a change was made of, and whether it holds
 
@@ -734,7 +654,7 @@ left over at any rate, however awkward. The screen prints the leftover rather th
 there is none.
 
 The split between market movement and money added is the one part that is *not* arithmetic.
-Two snapshots record positions and not flows, and the household records no transfers, so
+Two readings record positions and not flows, and the household records no transfers, so
 nothing in the data can say whether a fund rose or was paid into. It is therefore declared:
 `/settings` names the accounts that move on their own, and everything else that moved reads
 as money added. Not marking anything is the position the system starts from. An account held
@@ -750,7 +670,7 @@ figure the מאזן screens show and cannot drift from them.
 - **The period is the whole calendar months between the two readings.** A month the period
   only clips is named and left out — the ledger records months, and there is no part-month
   figure to take. Month ends and month firsts both read a month whole, so when the household
-  takes a snapshot does not decide what may be compared. A period holding no whole month says
+  updates a balance does not decide what may be compared. A period holding no whole month says
   so instead of comparing against half a month nobody recorded.
 - **The residual is displayed, never absorbed.** Less arrived than was saved: money left
   without being written down. More arrived than was saved: an income nobody recorded, or

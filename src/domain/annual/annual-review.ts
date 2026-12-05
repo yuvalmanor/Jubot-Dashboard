@@ -128,7 +128,11 @@ export interface AnnualReview {
   /** When the review was written down. Not the year's closing date — that is derived. */
   readonly recordedOn: CalendarDate;
   readonly note: string | null;
-  /** The reading the household says the year closed on, or `null` while none is chosen. */
+  /**
+   * The Snapshot a review was once closed on. Kept as it was stored, and read by
+   * nothing: the closing reading is now restated from מיפוי's history on the
+   * closing date (ADR 0007), so it is recomputed and no longer a frozen fact.
+   */
   readonly closingSnapshotId: string | null;
   /** Frozen: quoted USD/ILS in both directions, so one number can never read as two. */
   readonly closingRate: ExchangeRate | null;
@@ -254,11 +258,10 @@ export function valuationFor(review: AnnualReview, projectId: string): Money | n
 }
 
 /** A fact only the day itself could have supplied. Missing ones are named, never guessed. */
-export type FrozenFact = "closing-snapshot" | "closing-rate" | "closing-share-price";
+export type FrozenFact = "closing-rate" | "closing-share-price";
 
 export function missingFacts(review: AnnualReview): readonly FrozenFact[] {
   const missing: FrozenFact[] = [];
-  if (review.closingSnapshotId === null) missing.push("closing-snapshot");
   if (review.closingRate === null) missing.push("closing-rate");
   if (review.closingSharePrice === null) missing.push("closing-share-price");
   return missing;

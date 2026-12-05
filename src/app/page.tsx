@@ -2,7 +2,7 @@ import Link from "next/link";
 
 import { AppHeader } from "@/components/app-header";
 import { MoneyFigure } from "@/components/money-figure";
-import { loadAccounts } from "@/db/accounts";
+import { loadHistory } from "@/app/where-is-the-money/history";
 import { loadCategories } from "@/db/categories";
 import { DatabaseNotConfiguredError } from "@/db/client";
 import { loadLedger } from "@/db/ledger";
@@ -15,7 +15,6 @@ import {
   loadScenarios,
 } from "@/db/planning";
 import { loadHouseholdSettings } from "@/db/settings";
-import { loadSnapshots } from "@/db/snapshots";
 import { format, isNegative, negate } from "@/domain/money/money";
 import {
   type Reconciliation,
@@ -339,7 +338,7 @@ function ReconciliationBanner({ reconciliation }: { reconciliation: Reconciliati
  *
  * The מאזן records months, so two readings ten days apart have no month to be
  * compared against. Walking back to the nearest reading that does leaves the check
- * running whatever cadence the household takes snapshots at — the panel names the
+ * running whatever cadence the household updates balances at — the panel names the
  * period it used, so the figure is never ambiguous about what it covers.
  *
  * Anything missing — one reading, a reading with no rate, no whole month anywhere
@@ -347,9 +346,8 @@ function ReconciliationBanner({ reconciliation }: { reconciliation: Reconciliati
  */
 async function readReconciliation(): Promise<Reconciliation | null> {
   try {
-    const [accounts, snapshots, settings, ledger, categories] = await Promise.all([
-      loadAccounts(),
-      loadSnapshots(),
+    const [{ accounts, snapshots }, settings, ledger, categories] = await Promise.all([
+      loadHistory(),
       loadHouseholdSettings(),
       loadLedger(),
       loadCategories(),
