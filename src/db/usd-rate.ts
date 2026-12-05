@@ -1,3 +1,4 @@
+import { exchangeRate } from "@/domain/money/money";
 import { parseBoiRates } from "@/domain/where-is-the-money/boi-rate";
 import { type CalendarDate, addDays, dateKey, dateOf } from "@/domain/time/calendar-date";
 
@@ -35,15 +36,29 @@ export interface UsdRateReading {
   readonly freshness: RateFreshness;
 }
 
-/** The latest stored rate, and whether Bank of Israel is where it came from. */
+interface BoiRateRow extends Record<string, unknown> {
+  rate: string;
+  as_of: Date;
+}
+
+/**
+ * The rate to read at: the latest Bank of Israel rate, and only when none is stored
+ * at all, the latest of any other kind. A placeholder dated today must not beat
+ * Friday's שער יציג on a Saturday just by being newer.
+ */
 async function latestStored(freshness: RateFreshness): Promise<UsdRateReading> {
-  const rate = await findLatestRate("USD", "ILS");
-  if (rate === null) return { rate, fromBoi: false, freshness };
-  const rows = await query<{ source: string | null }>(
-    `select source from fx_rates where base = 'USD' and quote = 'ILS' and as_of = $1::date`,
-    [dateKey(dateOf(rate.asOf))],
+  const rows = await query<BoiRateRow>(
+    `select rate, as_of
+       from fx_rates
+      where base = 'USD' and quote = 'ILS' and source = 'boi'
+      order by as_of desc
+      limit 1`,
   );
-  return { rate, fromBoi: rows[0]?.source === "boi", freshness };
+  const boi = rows[0];
+  if (boi !== undefined) {
+    return { rate: { ...exchangeRate("USD", "ILS", Number(boi.rate)), asOf: boi.as_of }, fromBoi: true, freshness };
+  }
+  return { rate: await findLatestRate("USD", "ILS"), fromBoi: false, freshness };
 }
 
 async function hasBoiRateFor(day: CalendarDate): Promise<boolean> {
