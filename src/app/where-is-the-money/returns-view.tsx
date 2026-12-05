@@ -4,6 +4,8 @@ import { type StoredRate } from "@/domain/where-is-the-money/rate-history";
 import { type ReturnRow, type ReturnsReading, type ShekelReturnFigures } from "@/domain/where-is-the-money/returns";
 import { type CalendarDate, dateKey, formatDate } from "@/domain/time/calendar-date";
 
+import { type MapViewParams, viewFields } from "./view-params";
+
 /**
  * תשואה — pick two dates and see, per line, per Asset Class and in total, what
  * changed, what of it was put in, and what was earned. For a dollar line, what the
@@ -51,7 +53,9 @@ function RateLine({ label, rate }: { label: string; rate: StoredRate | null }) {
   );
 }
 
-export function ReturnsView({ section, pensionToggle }: { section: ReturnsSection; pensionToggle: boolean }) {
+export function ReturnsView({ section, view }: { section: ReturnsSection; view: MapViewParams }) {
+  // The dates are this form's own fields; every other reading of the page rides along.
+  const carried = Object.entries(viewFields({ ...view, from: null, to: null }));
   const { reading } = section;
   return (
     <section
@@ -69,7 +73,9 @@ export function ReturnsView({ section, pensionToggle }: { section: ReturnsSectio
         </summary>
 
         <form action={`${PAGE}#returns`} method="get" className="mt-4 flex flex-wrap items-end gap-3">
-          {pensionToggle ? null : <input type="hidden" name="pension" value="0" />}
+          {carried.map(([name, value]) => (
+            <input key={name} type="hidden" name={name} value={value} />
+          ))}
           <label className="block text-sm">
             <span className="block text-stone-600">מתאריך</span>
             <input

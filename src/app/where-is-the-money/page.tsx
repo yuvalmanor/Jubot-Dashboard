@@ -25,7 +25,6 @@ import {
   convert,
   format,
   isZero,
-  ratio,
   toDecimalString,
 } from "@/domain/money/money";
 import {
@@ -39,6 +38,7 @@ import { formatSharePrice, readPosition } from "@/domain/rsu/rsu-position";
 import {
   ASSET_CLASSES,
   ASSET_CLASS_LABELS,
+  type AssetClass,
   BUCKETS,
   BUCKET_LABELS,
   type Bucket,
@@ -90,6 +90,7 @@ import {
 } from "@/domain/time/calendar-date";
 import { requireHouseholdEmail } from "@/session";
 
+import { Segmented } from "../balance/chrome";
 import { latestKnownPrice } from "../rsu/known-price";
 import {
   type MapErrorCode,
@@ -104,7 +105,10 @@ import {
   updateTotalCost,
 } from "./actions";
 import { BalanceEditor } from "./balance-editor";
+import { BreakdownRing } from "./breakdown-ring";
+import { AssetClassTag, CurrencyTag, SLICE_HUES } from "./palette";
 import { type ReturnsSection, ReturnsView } from "./returns-view";
+import { type MapSort, type MapViewParams, isFiltered, readViewParams, viewHref } from "./view-params";
 
 export const dynamic = "force-dynamic";
 
@@ -125,6 +129,9 @@ interface SearchParams {
   detail?: string | string[];
   done?: string | string[];
   pension?: string | string[];
+  cur?: string | string[];
+  ac?: string | string[];
+  sort?: string | string[];
   from?: string | string[];
   to?: string | string[];
 }
@@ -140,7 +147,7 @@ export default async function WhereIsTheMoneyPage({ searchParams }: { searchPara
     from: tryParseDateKey(first(params.from)),
     to: tryParseDateKey(first(params.to)),
   });
-  const withPension = first(params.pension) !== "0";
+  const view = readViewParams(params);
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-10">
@@ -156,7 +163,7 @@ export default async function WhereIsTheMoneyPage({ searchParams }: { searchPara
         <Notices error={first(params.error)} detail={first(params.detail)} done={first(params.done)} />
 
         {loaded.kind === "ok" ? (
-          <Dashboard loaded={loaded} withPension={withPension} />
+          <Dashboard loaded={loaded} view={view} />
         ) : (
           <div className="rounded-lg bg-amber-50 p-4">
             <p className="font-medium text-amber-900">לא ניתן לקרוא את המיפוי</p>
@@ -209,6 +216,8 @@ type Loaded =
       rsuMissing: string | null;
       rate: UsdRateReading;
       reading: MapReading;
+      /** The same lines with the פנסיוני Bucket left out, for the breakdowns' switch. */
+      withoutPension: MapReading;
       /** Dollar lines left out of every figure because no rate is stored at all. */
       unconverted: readonly MapLine[];
       returns: ReturnsSection;
@@ -383,6 +392,10 @@ async function loadPage(
       rsuMissing,
       rate,
       reading: mapView(lines, rate.rate),
+      withoutPension: mapView(
+        lines.filter((line) => line.bucket !== "pension"),
+        rate.rate,
+      ),
       unconverted,
       returns,
     };
@@ -396,103 +409,183 @@ async function loadPage(
 
 // --- the page ----------------------------------------------------------------
 
-function Dashboard({ loaded, withPension }: { loaded: Extract<Loaded, { kind: "ok" }>; withPension: boolean }) {
+function Dashboard({ loaded, view }: { loaded: Extract<Loaded, { kind: "ok" }>; view: MapViewParams }) {
   const { reading, rows, rate, people, today, unconverted, projects, legs, rsu, rsuMissing } = loaded;
   const inShekels = new Map(reading.lines.map((line) => [line.id, line.inShekels]));
   const holderName = (id: string | null) =>
     id === null ? null : (people.find((person) => person.id === id)?.displayName ?? id);
   const unpriced = rows.filter((row) => row.balance === null).length;
+  const split = view.withPension ? reading : loaded.withoutPension;
+  const classes = view.withPension ? reading.assetClasses.withPension : reading.assetClasses.withoutPension;
+
+  // A filtered section shows what the filter leaves, summed by Map View like
+  // every other figure here — never added up on the page.
+  const filtered = isFiltered(view)
+    ? mapView(
+        reading.lines.filter((line) => matches(view, line.amount.currency, line.assetClass)),
+        rate.rate,
+      )
+    : null;
+
+  const itemsOf = (bucket: Bucket): ListItem[] => [
+    ...rows
+      .filter((row) => row.account.bucket === bucket)
+      .map((row) => ({
+        key: row.account.id,
+        currency: row.account.currency,
+        assetClass: row.account.assetClass,
+        inShekels: inShekels.get(row.account.id) ?? null,
+        node: (
+          <AccountLine
+            key={row.account.id}
+            row={row}
+            inShekels={inShekels.get(row.account.id) ?? null}
+            holder={holderName(row.account.holderId)}
+          />
+        ),
+      })),
+    ...(bucket === "investments"
+      ? [
+          ...projects.map((projectReading) => {
+            const lineShekels =
+              projectReading.line === null ? null : (inShekels.get(projectReading.line.id) ?? null);
+            return {
+              key: `project:${projectReading.project.id}`,
+              currency: projectReading.line?.amount.currency ?? projectReading.project.currency,
+              assetClass: projectReading.line?.assetClass ?? ("real_estate" as AssetClass),
+              inShekels: lineShekels,
+              node: (
+                <ProjectLine
+                  key={projectReading.project.id}
+                  reading={projectReading}
+                  legs={legsOf(legs, projectReading.project.id)}
+                  inShekels={lineShekels}
+                  rate={rate.rate}
+                />
+              ),
+            };
+          }),
+          ...(rsu === null
+            ? []
+            : (
+                [
+                  [rsu.lines.qualified, rsu.lines.qualifiedShares],
+                  [rsu.lines.unqualified, rsu.lines.unqualifiedShares],
+                ] as const
+              ).map(([line, shares]) => ({
+                key: `rsu:${line.id}`,
+                currency: line.amount.currency,
+                assetClass: line.assetClass,
+                inShekels: inShekels.get(line.id) ?? null,
+                node: <RsuLine key={line.id} line={line} shares={shares} rsu={rsu} inShekels={inShekels} />,
+              }))),
+        ]
+      : []),
+  ];
 
   return (
     <>
-      <section className="rounded-card bg-surface shadow-card p-5 sm:p-6" aria-labelledby="total-heading">
-        <h2 id="total-heading" className="text-[13px] font-medium text-stone-500">
-          סך הכול
-        </h2>
-        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-          <bdi className="tabular text-4xl font-semibold sm:text-5xl" data-testid="map-total">
-            {format(reading.total, { withMinorUnits: false })}
-          </bdi>
-          <RateNote rate={rate} today={today} />
+      <section
+        className="rounded-card bg-surface shadow-card overflow-hidden"
+        aria-labelledby="total-heading"
+      >
+        <div className="p-5 sm:p-7">
+          <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+            <div>
+              <h2 id="total-heading" className="text-[13px] font-medium text-stone-500">
+                סך הכול
+              </h2>
+              <bdi className="figure mt-1 block text-[40px] font-semibold leading-none sm:text-[52px]" data-testid="map-total">
+                {format(reading.total, { withMinorUnits: false })}
+              </bdi>
+              {view.withPension ? null : (
+                <p className="mt-2 text-[13px] text-stone-500">
+                  ללא פנסיוני{" "}
+                  <bdi className="tabular font-medium text-stone-700">
+                    {format(split.total, { withMinorUnits: false })}
+                  </bdi>
+                </p>
+              )}
+            </div>
+            <PensionSwitch view={view} />
+          </div>
+          <div className="mt-4">
+            <RateNote rate={rate} today={today} />
+          </div>
+          {unpriced === 0 ? null : (
+            <p className="mt-3 text-sm text-stone-500">
+              {unpriced === 1 ? "חשבון אחד עוד ללא יתרה" : `${unpriced} חשבונות עוד ללא יתרה`} — לא נספרים בסכום עד
+              שתוקלד להם יתרה.
+            </p>
+          )}
+          {unconverted.length === 0 ? null : (
+            <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+              אין שער דולר שמור כלל, ולכן חשבונות הדולר אינם נספרים באף סכום:{" "}
+              {unconverted.map((line) => line.name).join(", ")}.
+            </p>
+          )}
         </div>
-        {unpriced === 0 ? null : (
-          <p className="mt-3 text-sm text-stone-500">
-            {unpriced === 1 ? "חשבון אחד עוד ללא יתרה" : `${unpriced} חשבונות עוד ללא יתרה`} — לא נספרים בסכום עד
-            שתוקלד להם יתרה.
-          </p>
-        )}
-        {unconverted.length === 0 ? null : (
-          <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="alert">
-            אין שער דולר שמור כלל, ולכן חשבונות הדולר אינם נספרים באף סכום:{" "}
-            {unconverted.map((line) => line.name).join(", ")}.
-          </p>
-        )}
+
+        <div
+          className="grid gap-px bg-[var(--color-line)] md:grid-cols-3"
+          role="group"
+          aria-label={view.withPension ? "פילוחים" : "פילוחים, ללא פנסיוני"}
+        >
+          <BreakdownRing
+            className="bg-surface p-5 sm:px-6"
+            title="לפי מטבע"
+            testId="breakdown-currency"
+            total={split.total}
+            slices={CURRENCIES.map((currency) => ({
+              key: currency,
+              label: CURRENCY_LABELS[currency],
+              amount: split.byCurrency[currency].inShekels,
+              native: currency === "ILS" ? null : split.byCurrency[currency].native,
+            }))}
+          />
+          <BreakdownRing
+            className="bg-surface p-5 sm:px-6"
+            title="לפי קבוצה"
+            testId="breakdown-bucket"
+            total={split.total}
+            slices={BUCKETS.map((bucket) => ({
+              key: bucket,
+              label: BUCKET_LABELS[bucket],
+              amount: split.byBucket[bucket],
+              native: null,
+            }))}
+          />
+          <BreakdownRing
+            className="bg-surface p-5 sm:px-6"
+            title="לפי אפיק"
+            testId="breakdown-asset-class"
+            total={classes.total}
+            slices={ASSET_CLASSES.map((assetClass) => ({
+              key: assetClass,
+              label: ASSET_CLASS_LABELS[assetClass],
+              amount: classes.byAssetClass[assetClass],
+              native: null,
+            }))}
+          />
+        </div>
       </section>
 
-      <section className="grid gap-4 md:grid-cols-3" aria-label="פילוחים">
-        <Breakdown
-          title="לפי מטבע"
-          total={reading.total}
-          rows={CURRENCIES.map((currency) => ({
-            key: currency,
-            label: CURRENCY_LABELS[currency],
-            amount: reading.byCurrency[currency].inShekels,
-            native: currency === "ILS" ? null : reading.byCurrency[currency].native,
-          }))}
-        />
-        <Breakdown
-          title="לפי קבוצה"
-          total={reading.total}
-          rows={BUCKETS.map((bucket) => ({
-            key: bucket,
-            label: BUCKET_LABELS[bucket],
-            amount: reading.byBucket[bucket],
-            native: null,
-          }))}
-        />
-        <AssetClassBreakdown reading={reading} withPension={withPension} />
-      </section>
+      <AccountsToolbar view={view} />
 
-      {BUCKETS.map((bucket) => (
+      {BUCKETS.filter((bucket) => view.withPension || bucket !== "pension").map((bucket) => (
         <BucketSection
           key={bucket}
           bucket={bucket}
           subtotal={reading.byBucket[bucket]}
-          rows={rows.filter((row) => row.account.bucket === bucket)}
-          inShekels={inShekels}
-          holderName={holderName}
+          shown={filtered === null ? null : filtered.byBucket[bucket]}
+          items={itemsOf(bucket)}
+          view={view}
           people={people}
-          arriving={
-            bucket === "investments" ? (
-              <>
-                {projects.map((reading) => (
-                  <ProjectLine
-                    key={reading.project.id}
-                    reading={reading}
-                    legs={legsOf(legs, reading.project.id)}
-                    inShekels={reading.line === null ? null : (inShekels.get(reading.line.id) ?? null)}
-                    rate={rate.rate}
-                  />
-                ))}
-                {rsu === null ? null : (
-                  <>
-                    <RsuLine line={rsu.lines.qualified} shares={rsu.lines.qualifiedShares} rsu={rsu} inShekels={inShekels} />
-                    <RsuLine
-                      line={rsu.lines.unqualified}
-                      shares={rsu.lines.unqualifiedShares}
-                      rsu={rsu}
-                      inShekels={inShekels}
-                    />
-                  </>
-                )}
-              </>
-            ) : null
-          }
-          arrivingNote={bucket === "investments" ? rsuMissing : null}
+          note={bucket === "investments" ? rsuMissing : null}
         />
       ))}
 
-      <ReturnsView section={loaded.returns} pensionToggle={withPension} />
+      <ReturnsView section={loaded.returns} view={view} />
     </>
   );
 }
@@ -527,91 +620,127 @@ function RateNote({ rate, today }: { rate: UsdRateReading; today: CalendarDate }
   );
 }
 
-function share(part: Money, total: Money): string {
-  const value = ratio(part, total);
-  return value === null ? "" : `${Math.round(value * 100)}%`;
-}
+// --- reading the account sections: filter and order ----------------------------
 
-interface BreakdownRow {
+/** One line of a section, with what the filter and the order read off it. */
+interface ListItem {
   readonly key: string;
-  readonly label: string;
-  readonly amount: Money;
-  /** The same figure in its own currency, when that is not shekels. */
-  readonly native: Money | null;
+  readonly currency: Currency;
+  readonly assetClass: AssetClass;
+  /** Null for a line with no figure yet; it sorts last. */
+  readonly inShekels: Money | null;
+  readonly node: React.ReactNode;
 }
 
-function Breakdown({
-  title,
-  total,
-  rows,
-  control,
-}: {
-  title: string;
-  total: Money;
-  rows: readonly BreakdownRow[];
-  control?: React.ReactNode;
-}) {
+function matches(view: MapViewParams, currency: Currency, assetClass: AssetClass): boolean {
   return (
-    <div className="rounded-card bg-surface shadow-card p-4">
-      <div className="flex items-baseline justify-between gap-2">
-        <h3 className="text-[13px] font-medium text-stone-500">{title}</h3>
-        {control}
+    (view.currency === null || view.currency === currency) &&
+    (view.assetClass === null || view.assetClass === assetClass)
+  );
+}
+
+function byAmount(a: ListItem, b: ListItem): number {
+  if (a.inShekels === null || b.inShekels === null) {
+    return (a.inShekels === null ? 1 : 0) - (b.inShekels === null ? 1 : 0);
+  }
+  return b.inShekels.minorUnits - a.inShekels.minorUnits;
+}
+
+function arrange(items: readonly ListItem[], view: MapViewParams): ListItem[] {
+  const kept = items.filter((item) => matches(view, item.currency, item.assetClass));
+  if (view.sort === "amount") return kept.sort(byAmount);
+  if (view.sort === "class") {
+    return kept.sort(
+      (a, b) => ASSET_CLASSES.indexOf(a.assetClass) - ASSET_CLASSES.indexOf(b.assetClass) || byAmount(a, b),
+    );
+  }
+  return kept;
+}
+
+function PensionSwitch({ view }: { view: MapViewParams }) {
+  return (
+    <Segmented
+      label="פנסיוני"
+      size="sm"
+      current={view.withPension ? "with" : "without"}
+      options={[
+        { key: "with", label: "כולל פנסיוני", href: viewHref(view, { withPension: true }) },
+        { key: "without", label: "ללא פנסיוני", href: viewHref(view, { withPension: false }) },
+      ]}
+    />
+  );
+}
+
+const SORT_LABELS: Record<MapSort, string> = { default: "רגיל", amount: "סכום", class: "אפיק" };
+
+/**
+ * The one bar over the account sections. Every control on it is a link that
+ * keeps the others, and the פנסיוני switch is the very one above the
+ * breakdowns: one choice, read in both places.
+ */
+function AccountsToolbar({ view }: { view: MapViewParams }) {
+  return (
+    <div
+      className="-mx-4 flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3 sm:sticky sm:top-0 sm:z-20 sm:-mx-6 sm:bg-canvas/85 sm:px-6 sm:backdrop-blur-md"
+      role="toolbar"
+      aria-label="סינון ומיון החשבונות"
+      data-testid="accounts-toolbar"
+    >
+      <ToolbarGroup label="מטבע">
+        <Segmented
+          label="סינון לפי מטבע"
+          size="sm"
+          current={view.currency ?? "all"}
+          options={[
+            { key: "all", label: "הכול", href: viewHref(view, { currency: null }) },
+            ...CURRENCIES.map((currency) => ({
+              key: currency,
+              label: currency === "ILS" ? "₪" : "$",
+              href: viewHref(view, { currency }),
+            })),
+          ]}
+        />
+      </ToolbarGroup>
+      <ToolbarGroup label="אפיק">
+        <Segmented
+          label="סינון לפי אפיק"
+          size="sm"
+          current={view.assetClass ?? "all"}
+          options={[
+            { key: "all", label: "הכול", href: viewHref(view, { assetClass: null }) },
+            ...ASSET_CLASSES.map((assetClass) => ({
+              key: assetClass,
+              label: ASSET_CLASS_LABELS[assetClass],
+              href: viewHref(view, { assetClass }),
+            })),
+          ]}
+        />
+      </ToolbarGroup>
+      <ToolbarGroup label="מיון">
+        <Segmented
+          label="מיון החשבונות"
+          size="sm"
+          current={view.sort}
+          options={(["default", "amount", "class"] as const).map((sort) => ({
+            key: sort,
+            label: SORT_LABELS[sort],
+            href: viewHref(view, { sort }),
+          }))}
+        />
+      </ToolbarGroup>
+      <div className="ms-auto">
+        <PensionSwitch view={view} />
       </div>
-      <table className="mt-2 w-full text-sm">
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.key} className="align-baseline">
-              <th scope="row" className="py-1 text-start font-normal text-stone-700">
-                {row.label}
-              </th>
-              <td className="py-1 text-end">
-                <bdi className="tabular font-medium">{format(row.amount, { withMinorUnits: false })}</bdi>
-                {row.native === null ? null : (
-                  <bdi className="tabular block text-xs text-stone-500">
-                    {format(row.native, { withMinorUnits: false })}
-                  </bdi>
-                )}
-              </td>
-              <td className="w-12 py-1 text-end text-xs text-stone-500 tabular">{share(row.amount, total)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </div>
   );
 }
 
-function AssetClassBreakdown({ reading, withPension }: { reading: MapReading; withPension: boolean }) {
-  const split = withPension ? reading.assetClasses.withPension : reading.assetClasses.withoutPension;
-  const toggle = (withPension ? `${PAGE}?pension=0` : PAGE) as Route;
+function ToolbarGroup({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <Breakdown
-      title="לפי אפיק"
-      total={split.total}
-      rows={ASSET_CLASSES.map((assetClass) => ({
-        key: assetClass,
-        label: ASSET_CLASS_LABELS[assetClass],
-        amount: split.byAssetClass[assetClass],
-        native: null,
-      }))}
-      control={
-        <Link
-          href={toggle}
-          scroll={false}
-          role="switch"
-          aria-checked={withPension}
-          className="flex items-center gap-1.5 text-xs text-stone-600 hover:text-stone-900"
-        >
-          <span
-            aria-hidden="true"
-            className={`inline-block h-3.5 w-3.5 rounded-sm border ${
-              withPension ? "border-stone-900 bg-stone-900" : "border-stone-400 bg-transparent"
-            }`}
-          />
-          כולל פנסיוני
-        </Link>
-      }
-    />
+    <div className="flex items-center gap-2">
+      <span className="text-[13px] text-stone-500">{label}</span>
+      {children}
+    </div>
   );
 }
 
@@ -620,52 +749,65 @@ function AssetClassBreakdown({ reading, withPension }: { reading: MapReading; wi
 function BucketSection({
   bucket,
   subtotal,
-  rows,
-  inShekels,
-  holderName,
+  shown,
+  items,
+  view,
   people,
-  arriving,
-  arrivingNote,
+  note,
 }: {
   bucket: Bucket;
   subtotal: Money;
-  rows: readonly Row[];
-  inShekels: ReadonlyMap<string, Money>;
-  holderName: (id: string | null) => string | null;
+  /** What the filter leaves of the subtotal, or null when nothing is filtered. */
+  shown: Money | null;
+  items: readonly ListItem[];
+  view: MapViewParams;
   people: readonly Person[];
-  /** The lines nobody types — Projects and RSU — listed after the typed ones. */
-  arriving: React.ReactNode;
-  arrivingNote: string | null;
+  note: string | null;
 }) {
+  const listed = arrange(items, view);
   return (
-    <section className="rounded-card bg-surface shadow-card p-5 sm:p-6" aria-labelledby={`bucket-${bucket}`}>
+    <section className="rounded-card bg-surface shadow-card px-5 py-4 sm:px-6 sm:py-5" aria-labelledby={`bucket-${bucket}`}>
       <div className="flex items-baseline justify-between gap-4">
-        <h2 id={`bucket-${bucket}`} className="text-lg font-semibold">
+        <h2 id={`bucket-${bucket}`} className="title flex items-center gap-2 text-[17px] font-semibold">
+          <span
+            aria-hidden="true"
+            className="inline-block h-2.5 w-2.5 rounded-full"
+            style={{ backgroundColor: SLICE_HUES[BUCKETS.indexOf(bucket)] }}
+          />
           {BUCKET_LABELS[bucket]}
+          {shown === null ? null : (
+            <span className="ms-2 text-[13px] font-normal text-stone-500">
+              {listed.length} מתוך {items.length}
+            </span>
+          )}
         </h2>
-        <bdi className="tabular text-lg font-semibold" data-testid={`subtotal-${bucket}`}>
-          {format(subtotal, { withMinorUnits: false })}
-        </bdi>
+        {shown === null ? (
+          <bdi className="tabular text-lg font-semibold" data-testid={`subtotal-${bucket}`}>
+            {format(subtotal, { withMinorUnits: false })}
+          </bdi>
+        ) : (
+          <div className="text-end">
+            <bdi className="tabular text-lg font-semibold">{format(shown, { withMinorUnits: false })}</bdi>
+            <p className="text-xs text-stone-500">
+              מתוך{" "}
+              <bdi className="tabular" data-testid={`subtotal-${bucket}`}>
+                {format(subtotal, { withMinorUnits: false })}
+              </bdi>
+            </p>
+          </div>
+        )}
       </div>
 
-      {rows.length === 0 && arriving === null ? (
+      {items.length === 0 ? (
         <p className="mt-3 text-sm text-stone-500">אין כאן עדיין חשבונות.</p>
+      ) : listed.length === 0 ? (
+        <p className="mt-3 text-sm text-stone-500">אין כאן חשבונות שמתאימים לסינון.</p>
       ) : (
-        <ul className="mt-3 divide-y divide-stone-900/5">
-          {rows.map((row) => (
-            <AccountLine
-              key={row.account.id}
-              row={row}
-              inShekels={inShekels.get(row.account.id) ?? null}
-              holder={holderName(row.account.holderId)}
-            />
-          ))}
-          {arriving}
-        </ul>
+        <ul className="mt-3 divide-y divide-stone-900/5">{listed.map((item) => item.node)}</ul>
       )}
-      {arrivingNote === null ? null : (
+      {note === null ? null : (
         <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
-          {arrivingNote}
+          {note}
         </p>
       )}
 
@@ -694,13 +836,13 @@ function AccountLine({ row, inShekels, holder }: { row: Row; inShekels: Money | 
       data-stale={stale ? "true" : "false"}
     >
       <div className="min-w-0">
-        <p className="font-medium">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
           <bdi>{account.name}</bdi>
-          {holder === null ? null : <span className="ms-2 text-sm font-normal text-stone-500">{holder}</span>}
+          {holder === null ? null : <span className="text-sm font-normal text-stone-500">{holder}</span>}
+          <AssetClassTag assetClass={account.assetClass} />
+          <CurrencyTag currency={account.currency} />
         </p>
-        <p className="text-xs text-stone-500">
-          {ASSET_CLASS_LABELS[account.assetClass]}
-          {" · "}
+        <p className="mt-0.5 text-xs text-stone-500">
           {staleness === null ? "טרם עודכן" : `עודכן ${agoLabel(staleness.days)}`}
           {stale ? ` · לא עודכן ${STALE_AFTER_DAYS} יום ומעלה` : null}
         </p>
@@ -992,13 +1134,13 @@ function ProjectLine({
   return (
     <li className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3" data-project={project.id}>
       <div className="min-w-0">
-        <p className="font-medium">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
           <bdi>{project.name}</bdi>
-          <span className="ms-2 text-xs font-normal text-stone-500">פרוייקט</span>
+          <span className="text-xs font-normal text-stone-500">פרוייקט</span>
+          <AssetClassTag assetClass={line?.assetClass ?? "real_estate"} />
+          <CurrencyTag currency={line?.amount.currency ?? project.currency} />
         </p>
-        <p className="text-xs text-stone-500">
-          {ASSET_CLASS_LABELS.real_estate}
-          {" · "}
+        <p className="mt-0.5 text-xs text-stone-500">
           {figure.kind === "valuation" ? (
             <>
               עדכון שווי מיום {formatDate(figure.valuation.statedOn)} ·{" "}
@@ -1118,11 +1260,13 @@ function RsuLine({
   return (
     <li className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3" data-rsu={line.id}>
       <div className="min-w-0">
-        <p className="font-medium">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
           <bdi>{line.name}</bdi>
+          <AssetClassTag assetClass={line.assetClass} />
+          <CurrencyTag currency={line.amount.currency} />
         </p>
-        <p className="text-xs text-stone-500">
-          {ASSET_CLASS_LABELS[line.assetClass]} · <bdi className="tabular">{shares.toLocaleString("he-IL")}</bdi> מניות
+        <p className="mt-0.5 text-xs text-stone-500">
+          <bdi className="tabular">{shares.toLocaleString("he-IL")}</bdi> מניות
           לפי <bdi>{formatSharePrice(rsu.lines.price)}</bdi> למניה ({rsu.priceFrom}) ·{" "}
           <Link href={"/rsu" as Route} className="underline hover:text-stone-900">
             מעמוד ה־RSU
