@@ -199,6 +199,17 @@ describe("an Account with Positions", () => {
     expect(positionsOf(removed, psagot.id).map((position) => position.name)).toEqual(["ACWI", "מזומן"]);
   });
 
+  it("does not fall back to its pre-Positions figure once every Position is removed", () => {
+    const removedOn = calendarDate(2026, 11, 1);
+    const allRemoved = positions.map((position) => ({ ...position, closedOn: removedOn }));
+    expect(balanceOn(psagot, typed, calendarDate(2026, 11, 2), { positions: allRemoved, updates })).toBeNull();
+    // A balance typed again after the removal reads.
+    const retyped = [...typed, update(calendarDate(2026, 11, 1), 9_000, psagot.id)];
+    expect(balanceOn(psagot, retyped, calendarDate(2026, 11, 2), { positions: allRemoved, updates })?.amount).toEqual(
+      money(9_000_00, "ILS"),
+    );
+  });
+
   it("refuses a balance of its own: it is updated through its Positions", () => {
     const today = calendarDate(2026, 12, 4);
     expect(() => recordBalance(psagot, today, money(1, "ILS"), null, positions)).toThrow(BalanceUpdateRefusedError);

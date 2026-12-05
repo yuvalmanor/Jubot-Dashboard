@@ -125,7 +125,31 @@ export function balanceOn(
     updates.filter((update) => update.accountId === account.id),
     date,
   );
-  return latest === null ? null : { amount: latest.amount, on: latest.on };
+  if (latest === null) return null;
+  // A typed figure older than the Positions' last word was replaced by them. Once
+  // every Position is removed it does not come back: the Account reads nothing
+  // until a balance is typed for it again.
+  const positionsLast = lastPositionDay(account, positions, date);
+  if (positionsLast !== null && compareDates(latest.on, positionsLast) < 0) return null;
+  return { amount: latest.amount, on: latest.on };
+}
+
+/**
+ * The last day, on or before `date`, that the Account's Positions said anything:
+ * an amount stated, or a Position that had amounts being removed.
+ */
+function lastPositionDay(account: MapAccount, history: PositionHistory, date: CalendarDate): CalendarDate | null {
+  let last: CalendarDate | null = null;
+  const later = (day: CalendarDate) => {
+    if (compareDates(day, date) <= 0 && (last === null || compareDates(day, last) > 0)) last = day;
+  };
+  for (const position of history.positions) {
+    if (position.accountId !== account.id) continue;
+    const own = history.updates.filter((update) => update.positionId === position.id);
+    for (const update of own) later(update.on);
+    if (own.length > 0 && position.closedOn !== null) later(position.closedOn);
+  }
+  return last;
 }
 
 /**
