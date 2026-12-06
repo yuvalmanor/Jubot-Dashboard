@@ -79,9 +79,29 @@ async function fetchBoiText(from: CalendarDate, to: CalendarDate): Promise<strin
 }
 
 /**
+ * How long one answer from the Bank of Israel stands before it is asked again.
+ *
+ * Today's rate is missing all weekend, on every holiday, and every weekday until
+ * the afternoon publication. Without a pause, each of those hours turned every
+ * page that reads the rate into a round trip to the Bank of Israel and a rewrite
+ * of the same fortnight of rows. Half an hour still picks up the day's rate soon
+ * after it is published.
+ */
+const RECHECK_MS = 30 * 60_000;
+/** A failed ask is retried sooner — the failure is on the page, and it may have been a blip. */
+const RETRY_FAILED_MS = 3 * 60_000;
+
+/**
+ * The last time this server asked, and what it was told. Kept in memory, so a
+ * fresh server instance asks once on its first read; nothing about it is stored.
+ */
+let lastAsked: { readonly day: string; readonly at: number; readonly freshness: RateFreshness } | null = null;
+
+/**
  * The rate for today's page. Fetches only when today's Bank of Israel rate is not
- * yet stored, stores every day the answer holds, and then reads back the latest
- * stored rate — so the figure on the page is always one the database holds.
+ * yet stored and this server has not asked in the last half hour, stores every day
+ * the answer holds, and then reads back the latest stored rate — so the figure on
+ * the page is always one the database holds.
  */
 export async function readUsdRate(now: Date = new Date()): Promise<UsdRateReading> {
   const today = dateOf(now);
@@ -89,21 +109,31 @@ export async function readUsdRate(now: Date = new Date()): Promise<UsdRateReadin
     return latestStored({ kind: "stored" });
   }
 
+  const day = dateKey(today);
+  const wait = lastAsked?.freshness.kind === "failed" ? RETRY_FAILED_MS : RECHECK_MS;
+  if (lastAsked !== null && lastAsked.day === day && now.getTime() - lastAsked.at < wait) {
+    return latestStored(lastAsked.freshness);
+  }
+
+  let freshness: RateFreshness;
   try {
     const observations = parseBoiRates(await fetchBoiText(addDays(today, -LOOKBACK_DAYS), today));
     if (observations.length === 0) {
       throw new Error(`Bank of Israel published no rate in the last ${LOOKBACK_DAYS} days`);
     }
-    for (const observation of observations) {
-      await query(
-        `insert into fx_rates (base, quote, rate, as_of, source)
-         values ('USD', 'ILS', $1, $2::date, 'boi')
-         on conflict (base, quote, as_of) do update set rate = excluded.rate, source = 'boi'`,
-        [observation.rate, dateKey(observation.on)],
-      );
-    }
-    return latestStored({ kind: "fetched" });
+    // One statement for the whole answer, and a row is rewritten only when it changed.
+    await query(
+      `insert into fx_rates (base, quote, rate, as_of, source)
+       select 'USD', 'ILS', r.rate, r.as_of, 'boi'
+         from unnest($1::numeric[], $2::date[]) as r(rate, as_of)
+       on conflict (base, quote, as_of) do update set rate = excluded.rate, source = 'boi'
+         where fx_rates.rate is distinct from excluded.rate or fx_rates.source is distinct from 'boi'`,
+      [observations.map((observation) => observation.rate), observations.map((observation) => dateKey(observation.on))],
+    );
+    freshness = { kind: "fetched" };
   } catch (error) {
-    return latestStored({ kind: "failed", reason: error instanceof Error ? error.message : String(error) });
+    freshness = { kind: "failed", reason: error instanceof Error ? error.message : String(error) };
   }
+  lastAsked = { day, at: now.getTime(), freshness };
+  return latestStored(freshness);
 }

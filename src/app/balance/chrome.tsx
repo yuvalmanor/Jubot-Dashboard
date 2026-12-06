@@ -38,11 +38,14 @@ export function Segmented({
   options,
   current,
   size = "md",
+  scroll = true,
 }: {
   label: string;
   options: readonly SegmentedOption[];
   current: string;
   size?: "sm" | "md";
+  /** False for a control that re-reads the screen it sits on: the reader stays where they were. */
+  scroll?: boolean;
 }) {
   const padding = size === "sm" ? "px-2.5 py-1 text-[13px]" : "px-3.5 py-1.5 text-sm";
 
@@ -54,6 +57,7 @@ export function Segmented({
           <Link
             key={option.key}
             href={option.href}
+            scroll={scroll}
             aria-current={active ? "page" : undefined}
             className={`tabular rounded-lg font-medium transition-colors ${padding} ${
               active

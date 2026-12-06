@@ -660,6 +660,7 @@ function arrange(items: readonly ListItem[], view: MapViewParams): ListItem[] {
 function PensionSwitch({ view }: { view: MapViewParams }) {
   return (
     <Segmented
+      scroll={false}
       label="פנסיוני"
       size="sm"
       current={view.withPension ? "with" : "without"}
@@ -688,6 +689,7 @@ function AccountsToolbar({ view }: { view: MapViewParams }) {
     >
       <ToolbarGroup label="מטבע">
         <Segmented
+          scroll={false}
           label="סינון לפי מטבע"
           size="sm"
           current={view.currency ?? "all"}
@@ -703,6 +705,7 @@ function AccountsToolbar({ view }: { view: MapViewParams }) {
       </ToolbarGroup>
       <ToolbarGroup label="אפיק">
         <Segmented
+          scroll={false}
           label="סינון לפי אפיק"
           size="sm"
           current={view.assetClass ?? "all"}
@@ -718,6 +721,7 @@ function AccountsToolbar({ view }: { view: MapViewParams }) {
       </ToolbarGroup>
       <ToolbarGroup label="מיון">
         <Segmented
+          scroll={false}
           label="מיון החשבונות"
           size="sm"
           current={view.sort}

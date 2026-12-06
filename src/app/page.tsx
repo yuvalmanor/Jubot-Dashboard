@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { AppHeader } from "@/components/app-header";
+import { AREAS } from "@/components/areas";
 import { MoneyFigure } from "@/components/money-figure";
 import { loadHistory } from "@/app/where-is-the-money/history";
 import { loadCategories } from "@/db/categories";
@@ -43,25 +44,17 @@ import { currentPace } from "./planning/panels";
 // Reads a live database on every request; nothing here is prerendered at build.
 export const dynamic = "force-dynamic";
 
-/** Every area of the system, each one now built and reachable. */
-const AREAS = [
-  { title: "מאזן הכנסות-הוצאות", note: "שנה שלמה, רישום חודשי, מגמות", href: "/balance" },
-  { title: "מיפוי", note: "איפה הכסף נמצא עכשיו, וכמה בכל מקום", href: "/where-is-the-money" },
-  { title: "שווי נטו", note: "מסלול, חשיפה למט״ח, הקצאה", href: "/net-worth" },
-  { title: "נכסים ופרוייקטים", note: "רגלי מימון, הוצאות, יתרה", href: "/projects" },
-  { title: "מחשבון RSU", note: "מניות לפני ואחרי התקופה, מס", href: "/rsu" },
-  { title: "לוח תכנון", note: "תרחישים, פער מימון, בעוד כמה חודשים", href: "/planning" },
-  { title: "סיכום שנתי", note: "היכן הסתיימה השנה", href: "/annual" },
-  { title: "הגדרות", note: "הנחות ויעדים של משק הבית", href: "/settings" },
-] as const;
-
 export default async function DashboardPage() {
   const email = await requireHouseholdEmail();
   const person = await findPersonByEmail(email).catch(() => null);
 
-  const tracer = await readTracerAmount();
-  const reconciliation = await readReconciliation();
-  const activePlan = await readActivePlan();
+  // The ledger and the categories are read by both banners; one read serves both.
+  const shared: Shared = { ledger: once(loadLedger), categories: once(loadCategories) };
+  const [tracer, reconciliation, activePlan] = await Promise.all([
+    readTracerAmount(),
+    readReconciliation(shared),
+    readActivePlan(shared),
+  ]);
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-10">
@@ -120,6 +113,17 @@ export default async function DashboardPage() {
   );
 }
 
+/** Reads two banners share, each made at most once per request. */
+interface Shared {
+  readonly ledger: () => ReturnType<typeof loadLedger>;
+  readonly categories: () => ReturnType<typeof loadCategories>;
+}
+
+function once<T>(load: () => Promise<T>): () => Promise<T> {
+  let loaded: Promise<T> | undefined;
+  return () => (loaded ??= load());
+}
+
 // --- the plan the household says it is following ------------------------------
 
 interface ActivePlanReading {
@@ -142,7 +146,7 @@ interface ActivePlanReading {
  * Marking none is a legitimate state, and it is silence here rather than a panel
  * asking to be filled in.
  */
-async function readActivePlan(): Promise<ActivePlanReading | null> {
+async function readActivePlan(shared: Shared): Promise<ActivePlanReading | null> {
   try {
     const scenarios = await loadScenarios();
     const scenario = activeScenario(scenarios);
@@ -151,8 +155,8 @@ async function readActivePlan(): Promise<ActivePlanReading | null> {
     const [plans, sources, ledger, categories, rate, allocations] = await Promise.all([
       loadFundingPlans(),
       loadPlannedSources(),
-      loadLedger(),
-      loadCategories(),
+      shared.ledger(),
+      shared.categories(),
       findLatestRate("USD", "ILS"),
       loadAllocations(),
     ]);
@@ -344,13 +348,13 @@ function ReconciliationBanner({ reconciliation }: { reconciliation: Reconciliati
  * Anything missing — one reading, a reading with no rate, no whole month anywhere
  * in the history — is silence rather than a panel.
  */
-async function readReconciliation(): Promise<Reconciliation | null> {
+async function readReconciliation(shared: Shared): Promise<Reconciliation | null> {
   try {
     const [{ accounts, snapshots }, settings, ledger, categories] = await Promise.all([
       loadHistory(),
       loadHouseholdSettings(),
-      loadLedger(),
-      loadCategories(),
+      shared.ledger(),
+      shared.categories(),
     ]);
 
     // Newest first out of the database, so the candidates run nearest first.
