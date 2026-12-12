@@ -206,11 +206,10 @@ function Icon({ area, className }: { area: AreaKey | "home"; className?: string 
         <path d="M5.5 12v5c0 1.5 2.9 2.75 6.5 2.75s6.5-1.25 6.5-2.75v-5" />
       </>
     ),
-    planning: (
+    savings: (
       <>
-        <circle cx="12" cy="12" r="8" />
-        <circle cx="12" cy="12" r="4.5" />
-        <circle cx="12" cy="12" r="1" />
+        <path d="M5 11.5a7 6 0 0 1 13.2-2.6H20v4.6h-1.6a7 7 0 0 1-2.4 2.6V19h-3v-1.6h-2.5V19h-3v-3.2A6 6 0 0 1 5 11.5Z" />
+        <path d="M9.5 7.5h4M15.5 11h.01" />
       </>
     ),
     annual: (

@@ -102,11 +102,16 @@ export function hasPositions(account: MapAccount, positions: readonly MapPositio
 
 // --- amounts --------------------------------------------------------------------
 
-/** One typed amount for one Position, in its Account's currency. */
+/**
+ * One typed amount for one Position, in its Account's currency. `contribution` is
+ * how much of it was money put in (less money taken out), when a Deposit or a
+ * Withdrawal wrote it; a hand-typed amount notes none.
+ */
 export interface PositionUpdate {
   readonly positionId: string;
   readonly on: CalendarDate;
   readonly amount: Money;
+  readonly contribution?: Money | null;
 }
 
 export class PositionUpdateRefusedError extends Error {

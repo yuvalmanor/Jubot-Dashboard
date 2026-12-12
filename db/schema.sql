@@ -248,13 +248,14 @@ create table if not exists accounts (
   closed_on   date,
   check (closed_on is null or closed_on >= opened_on),
   unique (person_id, name),
-  -- Referenced by earmarks, so a claim cannot be quoted in a currency the account
-  -- is not held in. The currency is part of the key, not merely checked beside it.
+  -- Referenced by the dated balances, so a balance cannot be stated in a currency
+  -- the account is not held in. The currency is part of the key, not merely
+  -- checked beside it.
   unique (id, currency)
 );
 
--- For databases created before earmarks existed: the constraint above is what the
--- composite foreign key below needs, and `create table if not exists` will not add
+-- For databases created before the constraint above existed: it is what the
+-- composite foreign keys below need, and `create table if not exists` will not add
 -- it to a table that is already there.
 do $do$
 begin
@@ -482,28 +483,6 @@ create table if not exists positions (
 comment on column positions.security_id is
   'The number the fund or exchange states — 1159235. Kept as written, in English.';
 
--- ייעוד — a claim on money inside an Account. The amount is fixed: spending does
--- not reduce a promise, it makes it underfunded, and that is the state worth
--- seeing. Releasing is a lifespan, never a delete, so a snapshot taken while the
--- claim stood keeps reading as it did.
---
--- The composite foreign key is what holds the claim in the account's own
--- currency. A claim needing a rate to compare against its backing would let a
--- rate move look like money being spent.
-create table if not exists earmarks (
-  id           uuid   primary key default gen_random_uuid(),
-  account_id   uuid   not null,
-  name         text   not null,
-  amount_minor bigint not null check (amount_minor > 0),
-  currency     text   not null check (char_length(currency) = 3),
-  declared_on  date   not null,
-  released_on  date,
-  check (released_on is null or released_on >= declared_on),
-  unique (account_id, name),
-  foreign key (account_id, currency) references accounts (id, currency)
-);
-
-create index if not exists earmarks_account_idx on earmarks (account_id);
 
 -- --------------------------------------------------------------------------
 -- נכסים ופרוייקטים
@@ -732,6 +711,13 @@ create table if not exists position_balances (
   primary key (position_id, "on")
 );
 
+-- הפקדה on a Position — how much of the day's amount was money put in, less money
+-- taken out, in the Account's currency. Written by a Deposit or a Withdrawal into a
+-- brokerage Account, which lands on the Positions it bought (ADR 0008). Null when
+-- nothing was noted; a hand-typed amount on the same day replaces the amount and
+-- keeps it, exactly as an Account's own row does.
+alter table position_balances add column if not exists contribution_minor bigint;
+
 -- Removing a Position is a lifespan, never a delete, exactly as closing an Account
 -- is: its past amounts are part of the Account's past balances.
 alter table positions add column if not exists closed_on date;
@@ -882,148 +868,104 @@ end;
 $do$;
 
 -- --------------------------------------------------------------------------
--- לוח תכנון
+-- חסכונות — Savings Plans and their movements (ADR 0008)
 -- --------------------------------------------------------------------------
 
--- תרחיש — a named what-if. These three tables are the only ones the planning
--- screens write, and they write nothing else: a scenario exists so that "CGM 3 in
--- 2027" can be thought about without disturbing anything recorded.
-create table if not exists scenarios (
-  id         uuid primary key default gen_random_uuid(),
-  name       text not null unique,
-  note       text,
-  created_on date not null
+-- תוכנית חיסכון — a monthly intention with a home. Shekels only: a Deposit moves
+-- money out of the עו"ש and converts nothing. A plan starts in the month it was
+-- created (`start_month`, always the 1st). Archiving is a lifespan, never a delete.
+create table if not exists savings_plans (
+  id            uuid    primary key default gen_random_uuid(),
+  name          text    not null,
+  monthly_minor bigint  not null check (monthly_minor > 0),
+  currency      text    not null check (currency = 'ILS'),
+  target_minor  bigint  check (target_minor > 0),
+  months        integer check (months between 1 and 120),
+  start_month   date    not null check (extract(day from start_month) = 1),
+  created_on    date    not null,
+  archived_on   date
 );
 
--- תוכנית מימון — what a future investment needs, and by when. At most one row per
--- scenario: a scenario is one what-if about one investment, and two requirements
--- inside it would be two scenarios. A scenario with no row here is a legitimate
--- state — a name and a thought, before anybody has priced it.
-create table if not exists funding_plans (
-  scenario_id        uuid   primary key references scenarios (id) on delete cascade,
-  needs_amount_minor bigint not null check (needs_amount_minor > 0),
-  needs_currency     text   not null check (char_length(needs_currency) = 3),
-  needed_by          date   not null
+-- The Accounts a plan deposits into, and which one is the default. Exactly one
+-- default per plan.
+create table if not exists savings_plan_accounts (
+  plan_id    uuid    not null references savings_plans (id) on delete cascade,
+  account_id uuid    not null references accounts (id),
+  is_default boolean not null default false,
+  primary key (plan_id, account_id)
 );
 
--- One source that would cover part of a plan — the *before* of a funding leg.
---
--- There is deliberately no rate column and no date. A future conversion has no rate
--- yet, and a rate written down before the money moved would be a number nobody
--- used; the day it moves is not knowable either. Both arrive when the plan is
--- executed and its lines become real legs.
---
--- `origin` says where the amount came from. `stated` is a figure somebody typed;
--- `seeded` is one the system read out of recorded data, and then it must say which
--- figure and on which day — so a seeded amount can always be held against the
--- reading it came from rather than quietly ageing into a number of unknown vintage.
-create table if not exists funding_plan_sources (
-  id           uuid   primary key default gen_random_uuid(),
-  scenario_id  uuid   not null references scenarios (id) on delete cascade,
-  source       text   not null,
-  amount_minor bigint not null check (amount_minor > 0),
-  currency     text   not null check (char_length(currency) = 3),
-  origin       text   not null check (origin in ('stated', 'seeded')),
-  seed_figure  text   check (seed_figure in ('free-liquid')),
-  seeded_as_of date,
-  unique (scenario_id, source),
-  -- A seeded figure states its provenance and a stated one has none to state, so
-  -- the two can never read alike — the same rule an estimated GP holds against a
-  -- price read off a document.
-  check ((origin = 'seeded') = (seed_figure is not null)),
-  check ((seed_figure is null) = (seeded_as_of is null))
+create unique index if not exists savings_plan_accounts_one_default
+  on savings_plan_accounts (plan_id) where is_default;
+
+-- One signed, dated movement of one plan's money in one Account. Only a Deposit
+-- and a Withdrawal move a balance; an assignment of פנוי, a release and an
+-- opening figure only move what the plan counts. `source_*` is the עו"ש a Deposit
+-- came out of, and its balance just before, so a confirmed row can say what it did.
+create table if not exists savings_movements (
+  id                  uuid        primary key default gen_random_uuid(),
+  plan_id             uuid        not null references savings_plans (id) on delete cascade,
+  kind                text        not null
+                      check (kind in ('deposit', 'withdrawal', 'assignment', 'release', 'opening')),
+  account_id          uuid        not null references accounts (id),
+  "on"                date        not null,
+  amount_minor        bigint      not null check (amount_minor <> 0),
+  currency            text        not null check (char_length(currency) = 3),
+  source_account_id   uuid        references accounts (id),
+  source_before_minor bigint,
+  created_at          timestamptz not null default now(),
+  check ((kind = 'deposit') = (source_account_id is not null)),
+  check ((source_account_id is null) = (source_before_minor is null))
 );
 
-create index if not exists funding_plan_sources_scenario_idx
-  on funding_plan_sources (scenario_id);
+create index if not exists savings_movements_plan_idx on savings_movements (plan_id);
 
--- הקצאת חיסכון — how much of a month's saving goes to which goal. 5,000 to the
--- emergency fund and 10,000 to real estate: an intention about future money, so
--- it is typed and never derived. Whether the household actually saves the sum of
--- these is a question for the מאזן, and the projection answers it rather than
--- assuming it.
---
--- `target_minor` is what the goal is aiming at, and is optional: "10,000 a month
--- to real estate" is a complete intention with no finish line on it.
-create table if not exists scenario_allocations (
-  id                   uuid   primary key default gen_random_uuid(),
-  scenario_id          uuid   not null references scenarios (id) on delete cascade,
-  goal                 text   not null,
-  monthly_amount_minor bigint not null check (monthly_amount_minor > 0),
-  target_minor         bigint check (target_minor > 0),
-  currency             text   not null check (char_length(currency) = 3),
-  unique (scenario_id, goal)
+-- What a movement did to the dated balances: one row per balance row it added to —
+-- the fund's (or each Position's) and the עו"ש's. `row_created` says whether the
+-- movement wrote that day's row rather than adding to one already there, so undo
+-- knows whether the row is its own to remove.
+create table if not exists savings_movement_rows (
+  movement_id  uuid    not null references savings_movements (id) on delete cascade,
+  holder_kind  text    not null check (holder_kind in ('account', 'position')),
+  holder_id    uuid    not null,
+  "on"         date    not null,
+  amount_minor bigint  not null,
+  row_created  boolean not null,
+  primary key (movement_id, holder_kind, holder_id)
 );
 
-create index if not exists scenario_allocations_scenario_idx
-  on scenario_allocations (scenario_id);
+create index if not exists savings_movement_rows_holder_idx
+  on savings_movement_rows (holder_kind, holder_id, "on");
 
--- דפוס חוזר — "a CGM every year for ten years". One row per scenario, because a
--- pattern is the shape of one strategy and two of them are two scenarios.
---
--- `modelled_on` names the project whose Deal Terms the projection reads: what
--- comes back, and after how long. It is a promise off a sponsor's paperwork and
--- not a measurement, which is why the scenario may override it below — and why
--- naming no project at all is legitimate, under which nothing ever comes back and
--- the projection says so.
-create table if not exists scenario_patterns (
-  scenario_id  uuid    primary key references scenarios (id) on delete cascade,
-  amount_minor bigint  not null check (amount_minor > 0),
-  currency     text    not null check (char_length(currency) = 3),
-  every_months integer not null check (every_months > 0),
-  occurrences  integer not null check (occurrences > 0),
-  first_on     date    not null,
-  modelled_on  uuid    references projects (id) on delete set null
-);
+-- --------------------------------------------------------------------------
+-- The old לוח תכנון, removed (plans/savings-and-planned-projects.md, Phase 40)
+-- --------------------------------------------------------------------------
 
--- תנאי עסקה בתוך תרחיש — the sponsor's promise, stress-tested. A row here
--- overrides what `deal_terms` records, *for this scenario only*: the recorded
--- terms are what the paperwork said and nothing in a what-if may edit them.
---
--- A null column is not an override. It means "this scenario says nothing about
--- that term", and the recorded one still stands — so overriding the return
--- without touching the hold period is one row, not a copy of the document.
-create table if not exists scenario_deal_terms (
-  scenario_id      uuid not null references scenarios (id) on delete cascade,
-  project_id       uuid not null references projects (id) on delete cascade,
-  target_return_bp integer,
-  hold_months      integer check (hold_months > 0),
-  primary key (scenario_id, project_id)
-);
+-- Scenarios, funding plans, allocations, patterns, scenario deal terms and plan
+-- executions were dropped with their data when חסכונות replaced the board.
+-- `funding_plan_executions` references `scenarios` without a cascade, so it goes
+-- first. Every statement is a no-op once the tables are gone.
+drop table if exists funding_plan_executions;
+drop table if exists scenario_deal_terms;
+drop table if exists scenario_patterns;
+drop table if exists scenario_allocations;
+drop table if exists funding_plan_sources;
+drop table if exists funding_plans;
+drop table if exists scenarios;
 
--- The one scenario the household says it is actually following. The dashboard
--- measures against this one, so there must never be two: the partial unique index
--- indexes only the rows that are marked, and uniqueness over them permits exactly
--- one. Marking none is a legitimate state — "we are not following a plan".
-alter table scenarios add column if not exists is_active boolean not null default false;
-
-create unique index if not exists scenarios_one_active_plan
-  on scenarios ((is_active)) where is_active;
-
--- ביצוע תוכנית מימון — the moment a plan stopped being a what-if.
---
--- This is the only table in לוח תכנון whose writing also writes something
--- recorded: executing a plan inserts a Funding Leg per planned source, at the
--- rate actually used, into the project named here. Everything else the planning
--- board does writes nothing but its own three tables.
---
--- The reference to `scenarios` deliberately does *not* cascade. A scenario that
--- was executed is no longer only a thought — it is how a project came to be
--- funded — so the database refuses to delete it, and the legs it created keep
--- their provenance. Its `project_id` does not cascade either: a project cannot be
--- deleted out from under the record of how it was funded.
-create table if not exists funding_plan_executions (
-  scenario_id  uuid    primary key references scenarios (id),
-  project_id   uuid    not null references projects (id),
-  executed_on  date    not null,
-  usd_ils_rate numeric(18, 6) check (usd_ils_rate > 0),
-  leg_count    integer not null check (leg_count > 0)
-);
-
-comment on column funding_plan_executions.usd_ils_rate is
-  'The rate the sources were actually converted at, or null where none of them '
-  'changed currency. The same rule a funding leg holds: a rate beside money that '
-  'was never converted is a number nobody used.';
+-- The snapshot-era Earmark (a named, fixed claim typed against an Account) is
+-- dropped too. The guard is its shape: `declared_on` is a column only the old
+-- table had, so a later `earmarks` table of a different shape is never touched by
+-- re-applying this file.
+do $do$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = current_schema()
+                and table_name = 'earmarks' and column_name = 'declared_on') then
+    drop table earmarks;
+  end if;
+end;
+$do$;
 
 -- --------------------------------------------------------------------------
 -- סיכום שנתי

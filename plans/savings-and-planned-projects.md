@@ -106,28 +106,30 @@ The first usable version of חסכונות: create a plan, then do the month in 
 
 ### Acceptance criteria
 
-- [ ] `/planning` and its sub-routes redirect to `/savings`, and the home page has no
+- [x] `/planning` and its sub-routes redirect to `/savings`, and the home page has no
       planning panel.
-- [ ] The scenario tables and the old earmarks table are gone. Nothing in `src` imports the
+- [x] The scenario tables and the old earmarks table are gone. Nothing in `src` imports the
       old planning code.
 - [ ] Each money-market fund is its own Account on מיפוי. The total's past balances are
       unchanged, and the household total on the split date is the same before and after.
-- [ ] A plan can be created with or without a target and with or without months. Its card
+      _Open: the split works and keeps the total (shown on demo data, 294,000 ₪ into two
+      funds on one day). The production split needs the household's real funds and balances._
+- [x] A plan can be created with or without a target and with or without months. Its card
       reads as specified in both forms. Covered by tests.
-- [ ] Deposits are refused until the עו"ש has a balance dated this month, and an update on
+- [x] Deposits are refused until the עו"ש has a balance dated this month, and an update on
       מיפוי satisfies the check. Covered by tests.
-- [ ] A Deposit raises the fund (or the Positions typed), lowers the עו"ש by the same
+- [x] A Deposit raises the fund (or the Positions typed), lowers the עו"ש by the same
       amount, writes +X and −X Contributions, and writes no Entry. The household total is
       unchanged, and so is the whole's return. Covered by tests.
-- [ ] Two deposits into one fund on one day leave one row with both amounts and both
+- [x] Two deposits into one fund on one day leave one row with both amounts and both
       Contributions. Covered by tests.
-- [ ] Undo restores the fund, the עו"ש and the plan. After a later typed balance it removes
+- [x] Undo restores the fund, the עו"ש and the plan. After a later typed balance it removes
       only the Contribution. A previous month's deposit cannot be undone. Covered by tests.
-- [ ] The header figures are correct, including the incomplete-מאזן state. Confirm all
+- [x] The header figures are correct, including the incomplete-מאזן state. Confirm all
       skips an empty brokerage row.
-- [ ] The ADR is written, and CONTEXT.md has Savings Plan, Deposit and the revised transfer
+- [x] The ADR is written, and CONTEXT.md has Savings Plan, Deposit and the revised transfer
       rule, without Scenario or Funding Plan.
-- [ ] Verified in the browser: a full month (update the עו"ש, deposit into a fund and into
+- [x] Verified in the browser: a full month (update the עו"ש, deposit into a fund and into
       two index funds, undo one, confirm all) moves מיפוי exactly as marked.
 
 ---

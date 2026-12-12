@@ -17,7 +17,10 @@
  *   own. Before any Position has an amount, what was typed for the Account itself
  *   still reads, so the history from before its Positions is not lost.
  * - **Contributions are money put in, kept apart from the balance.** A pension's is
- *   a standing monthly deposit; any other is noted beside the update it explains.
+ *   a standing monthly deposit; any other is noted beside the update it explains —
+ *   on an Account's row, or on a Position's when the Account is updated through
+ *   them. A Contribution is money put in less money taken out, so it may be
+ *   negative (ADR 0008).
  */
 
 import { type Money, add, isNegative, zero } from "@/domain/money/money";
@@ -184,13 +187,11 @@ export function recordBalance(
   if (compareDates(on, account.openedOn) < 0) {
     throw new BalanceUpdateRefusedError(`${account.name} was not open on ${dateKey(on)}`);
   }
-  if (contribution !== null) {
-    if (contribution.currency !== account.currency) {
-      throw new BalanceUpdateRefusedError("A Contribution is in its Account's own currency");
-    }
-    if (isNegative(contribution)) {
-      throw new BalanceUpdateRefusedError("A Contribution is money put in; it cannot be negative");
-    }
+  // A Contribution is money put in less money taken out, so it may be negative: a
+  // Deposit's other half lowers the עו"ש by what it moved, and a Withdrawal takes
+  // money out of a fund (ADR 0008).
+  if (contribution !== null && contribution.currency !== account.currency) {
+    throw new BalanceUpdateRefusedError("A Contribution is in its Account's own currency");
   }
   return { accountId: account.id, on, amount, contribution };
 }
@@ -319,6 +320,31 @@ export function contributionsBetween(
   let total = standingDepositsBetween(account, standing, after, through);
   for (const update of updates) {
     if (update.accountId !== account.id || update.contribution === null) continue;
+    if (within(update.on, after, through)) total = add(total, update.contribution);
+  }
+  return total;
+}
+
+/**
+ * Contributions noted on the Account's Positions in `(after, through]`, in the
+ * Account's currency. A Deposit into a brokerage Account lands on the Positions it
+ * bought, so this is where its Contribution is.
+ *
+ * Unlike an Account's own rows, a sum of Positions is dated by its *oldest* part,
+ * so the range here is the two dates being compared, not the two stated figures:
+ * every Position row on or before `through` is inside the closing sum, and every
+ * one on or before `after` is inside the opening one.
+ */
+export function positionContributionsBetween(
+  account: MapAccount,
+  positions: PositionHistory,
+  after: CalendarDate,
+  through: CalendarDate,
+): Money {
+  const own = new Set(positions.positions.filter((p) => p.accountId === account.id).map((p) => p.id));
+  let total = zero(account.currency);
+  for (const update of positions.updates) {
+    if (!own.has(update.positionId) || update.contribution === undefined || update.contribution === null) continue;
     if (within(update.on, after, through)) total = add(total, update.contribution);
   }
   return total;

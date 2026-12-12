@@ -54,6 +54,8 @@ A dashboard of where the household's money sits right now and how much is in eac
 every Account with its current balance, typed in by hand, and every dollar figure shown in
 shekels too. It answers "where is our money and how much of it", not "what are we worth".
 Updating it means changing a balance; there is no separate act of "taking" anything.
+The one exception to typing is a **Deposit** marked in החודש, which writes the same dated
+balances a hand update would (ADR 0008).
 Every line is a typed amount except two kinds, which arrive ready-made and are not computed
 on מיפוי. RSU is two lines supplied by the RSU page — Qualified Shares and
 Unqualified Shares, which differ in the tax a sale would pay — and the RSU page's vests
@@ -124,12 +126,14 @@ hold the S&P 500. Splits by Asset Class can be read with or without the פנסי
 _Avoid_: asset type, allocation
 
 **Contribution** (הפקדה):
-Money put into an Account from outside it, as opposed to growth inside it. A pension's or
-a קרן השתלמות's is a standing monthly amount, typed once and assumed until changed — it
-comes out of gross salary and never appears in the מאזן. Elsewhere a Contribution is
-noted, optionally, beside the balance update it explains. Return is the balance change
-less Contributions.
-_Avoid_: deposit, inflow, funding (taken by Funding Leg)
+Money put into an Account from outside it, less money taken out, as opposed to growth
+inside it. A pension's or a קרן השתלמות's is a standing monthly amount, typed once and
+assumed until changed — it comes out of gross salary and never appears in the מאזן.
+Elsewhere a Contribution is noted beside the balance update it explains — by hand, or by a
+**Deposit**, which notes +X on the fund (or on each Position it bought) and −X on the עו"ש.
+It may be negative. Return is the balance change less Contributions.
+_Avoid_: inflow, funding (taken by Funding Leg); a Deposit is the act, the Contribution is
+what it notes
 
 **Account Holder** (על שם):
 The Person a personal account is in the name of and who looks after it — a bank account,
@@ -188,6 +192,12 @@ Project's to deploy. **Rolled** (מגולגלת), it stays in and can be deploye
 sets the effective rate, and profit the Project made is neither.
 _Avoid_: income, return, profit, dividend
 
+**Deal Terms** (תנאי העסקה):
+What a project's sponsor stated it would return — target return, hold period, distribution
+pattern. Recorded once from the paperwork, entered by hand for now. It is a promise, not a
+measurement.
+_Avoid_: return, yield, performance (those imply something measured)
+
 **Position** (החזקה):
 What an Account is invested in — `1159235 ACWI`, `1209220 FTSE` — and how much of the
 Account sits in it, in the Account's currency. Answers "what did we buy, and how much is in
@@ -201,28 +211,30 @@ _Avoid_: holding, allocation, asset
 **Earmark** (ייעוד):
 A claim on money inside an Account — קרן חירום's 120,000₪ of the איילון fund. Answers "what
 is this money promised to". Unlike a Position, an Earmark can be *underfunded*, and that is
-a meaningful state.
+a meaningful state. The snapshot-era Earmark, a fixed claim typed against an Account, was
+removed with the old לוח תכנון; the Earmark is being redefined as a Savings Plan's claim,
+derived from its Deposits (plans/savings-and-planned-projects.md, Phase 41).
 _Avoid_: goal, target, reserve, allocation
 
-### Planning
+### Savings
 
-**Scenario** (תרחיש):
-A named what-if held in the לוח תכנון — "CGM 3 in 2027", "a CGM every year for ten years",
-"Meteor vs CGM 1". It carries its own targets and assumptions and never touches recorded
-data.
-_Avoid_: plan, model, forecast
+**Savings Plan** (תוכנית חיסכון):
+A monthly intention with a home: a name, a monthly amount, an optional target, an optional
+number of months, and the Account its money goes into — a car fund, the emergency fund,
+the monthly brokerage deposit. It starts in the month it is created. With a target it reads
+"90,000 / 120,000 · חודש 4 מתוך 6"; without one, "הופקדו 140,000 מאז 1.25". What it has
+saved is the sum of its own Deposits, never the fund's growth. In shekels only.
+_Avoid_: goal, allocation, scenario; **Saving** (חיסכון) is `הכנסות − הוצאות` and appears
+beside it only as "נחסך לפי המאזן"
 
-**Funding Plan** (תוכנית מימון):
-Inside a Scenario: how much a future investment needs and which sources would cover it.
-It is the *before* of a Project's Funding Legs — same shape, future tense. Executing a
-Funding Plan is what turns its lines into Funding Legs at real rates.
-_Avoid_: allocation, הקצאות (which the household uses for the actual funding record)
-
-**Deal Terms** (תנאי העסקה):
-What a project's sponsor stated it would return — target return, hold period, distribution
-pattern. Recorded once from the paperwork, entered by hand for now. It is a promise, not a
-measurement, and Scenarios may override it.
-_Avoid_: return, yield, performance (those imply something measured)
+**Deposit** (הפקדה):
+The act of moving money from Yuval's עו"ש into a Savings Plan's Account, marked once in
+החודש. It raises the fund (or, for a brokerage Account, each Position bought), lowers the
+עו"ש by the same amount, and notes paired Contributions (+X and −X), so the household total
+on מיפוי does not move. It is refused until the עו"ש has a balance dated this month, it
+writes no Entry, and it can be undone only in the month it was made. The עו"ש is
+configured once, not chosen per plan.
+_Avoid_: transfer, contribution (that is what a Deposit notes)
 
 ### Equity
 
@@ -247,6 +259,7 @@ _Avoid_: before, immature, unvested (unvested is a different thing entirely)
 - מיפוי shows the current balance of every **Account**
 - A personal **Account** has one **Account Holder**; a **Company**'s account and a **Project** have none
 - An **Annual Review** freezes one year's unrecomputable facts; its מאזן figures stay live
+- A **Savings Plan** deposits into one **Account**; each **Deposit** comes out of the one עו"ש
 
 ## Example dialogue
 
@@ -270,8 +283,11 @@ _Avoid_: before, immature, unvested (unvested is a different thing entirely)
 - **EPP** is Apple's employee food benefit, not ESPP (the stock purchase plan). Eden's
   `העברות EPP` and Yuval's `אוכל APPLE` are the same real-world spend under two names —
   the canonical example of two **Personal Categories** sharing one **Household Category**.
-- There is no transfer concept. Money moved into savings or projects is not recorded in
-  the מאזן at all; it appears as balances moving on מיפוי.
+- There is no transfer concept in the מאזן. Money moved into savings or projects is not
+  recorded there at all; it appears as balances moving on מיפוי. Revised (2026-12-12): a
+  **Deposit** marked in החודש is the one movement the system records, and it records it
+  only as balances moving on מיפוי, with paired Contributions — never as an Entry
+  (ADR 0008).
 - A Project's Pot and Expenses and its Total Cost could disagree. Resolved for now
   (2026-12-04): מיפוי uses Total Cost alone and ignores the Pot; whether the Pot stays at
   all is set aside.

@@ -74,11 +74,6 @@ const VEST = {
   b4: "0e570008-0000-4000-8000-000000000008",
 } as const;
 
-const SCENARIO = {
-  cgm3: "5ce70001-0000-4000-8000-000000000001",
-  meteor7: "5ce70002-0000-4000-8000-000000000002",
-} as const;
-
 const RATE_ITEM = {
   carInsurance: "4a7e0001-0000-4000-8000-000000000001",
   accountant: "4a7e0002-0000-4000-8000-000000000002",
@@ -91,13 +86,10 @@ const DOMAIN_TABLES = [
   "rate_watch_items",
   "annual_review_valuations",
   "annual_reviews",
-  "funding_plan_executions",
-  "scenario_deal_terms",
-  "scenario_patterns",
-  "scenario_allocations",
-  "funding_plan_sources",
-  "funding_plans",
-  "scenarios",
+  "savings_movement_rows",
+  "savings_movements",
+  "savings_plan_accounts",
+  "savings_plans",
   "rsu_sales",
   "rsu_vests",
   "rsu_grants",
@@ -105,7 +97,6 @@ const DOMAIN_TABLES = [
   "project_expenses",
   "funding_legs",
   "projects",
-  "earmarks",
   "position_balances",
   "positions",
   "account_balances",
@@ -264,7 +255,6 @@ async function main(): Promise<void> {
     await loadHoldings(client);
     await loadProjects(client);
     await loadRsu(client);
-    await loadPlanning(client);
     await loadAnnualReview(client);
     await loadRateWatch(client);
     await loadSettings(client);
@@ -289,7 +279,6 @@ async function main(): Promise<void> {
   const watched = await flagWatchedCategories(connectionString);
 
   console.log(`grants         ${Object.keys(GRANT).length}`);
-  console.log(`scenarios      ${Object.keys(SCENARIO).length}`);
   console.log(`מעקב תעריפים   ${Object.keys(RATE_ITEM).length} annual items, ${watched} watched lines`);
   console.log(
     `מאזן           ${outcome.entries} entries across ${outcome.categories} categories, ` +
@@ -345,19 +334,6 @@ async function loadHoldings(client: pg.Client): Promise<void> {
     );
   }
 
-  // קרן חירום is the figure CONTEXT.md names. The second claim is what makes the
-  // account's free balance worth reading: 294,000 held, 165,000 spoken for.
-  const earmarks: readonly (readonly [string, string, number, string])[] = [
-    [ACCOUNT.ayalon, "קרן חירום", 12_000_000, "2024-01-01"],
-    [ACCOUNT.ayalon, "רזרבה לשיפוץ", 4_500_000, "2025-06-01"],
-  ];
-  for (const [accountId, name, amount, declaredOn] of earmarks) {
-    await client.query(
-      `insert into earmarks (account_id, name, amount_minor, currency, declared_on)
-       values ($1, $2, $3, 'ILS', $4::date)`,
-      [accountId, name, amount, declaredOn],
-    );
-  }
 }
 
 async function loadProjects(client: pg.Client): Promise<void> {
@@ -432,58 +408,6 @@ async function loadRsu(client: pg.Client): Promise<void> {
     `insert into rsu_sales (vest_id, sold_on, shares, price_ten_thousandths, price_currency)
      values ($1, '2026-05-20', 100, 2200000, 'USD')`,
     [VEST.a1],
-  );
-}
-
-async function loadPlanning(client: pg.Client): Promise<void> {
-  await client.query(
-    `insert into scenarios (id, name, note, created_on, is_active) values
-       ($1, 'CGM 3 ב־2027',    'התוכנית שאנחנו עוקבים אחריה', '2026-06-01', true),
-       ($2, 'Meteor 7 ב־2027', 'במקום עוד CGM',               '2026-06-01', false)`,
-    [SCENARIO.cgm3, SCENARIO.meteor7],
-  );
-
-  await client.query(
-    `insert into funding_plans (scenario_id, needs_amount_minor, needs_currency, needed_by) values
-       ($1, 9500000,  'USD', '2027-06-30'),
-       ($2, 30000000, 'ILS', '2027-12-31')`,
-    [SCENARIO.cgm3, SCENARIO.meteor7],
-  );
-
-  // A seeded amount states which figure it came from and on which day, so it can
-  // be held against the reading rather than ageing into a number of unknown vintage.
-  await client.query(
-    `insert into funding_plan_sources
-       (scenario_id, source, amount_minor, currency, origin, seed_figure, seeded_as_of)
-     values
-       ($1, 'כסף נזיל פנוי', 15000000, 'ILS', 'seeded', 'free-liquid', '2026-08-01'),
-       ($1, 'RSU אפל',       4000000,  'USD', 'stated', null,          null),
-       ($2, 'כסף נזיל פנוי', 12000000, 'ILS', 'seeded', 'free-liquid', '2026-08-01'),
-       ($2, 'חיסכון שוטף',   9000000,  'ILS', 'stated', null,          null)`,
-    [SCENARIO.cgm3, SCENARIO.meteor7],
-  );
-
-  await client.query(
-    `insert into scenario_allocations (scenario_id, goal, monthly_amount_minor, target_minor, currency) values
-       ($1, 'נדל"ן',     1000000, 35000000, 'ILS'),
-       ($1, 'קרן חירום', 200000,  15000000, 'ILS')`,
-    [SCENARIO.cgm3],
-  );
-
-  // "A Meteor every year for five years", priced off Meteor 6's recorded terms.
-  await client.query(
-    `insert into scenario_patterns
-       (scenario_id, amount_minor, currency, every_months, occurrences, first_on, modelled_on)
-     values ($1, 25000000, 'ILS', 12, 5, '2027-01-01', $2)`,
-    [SCENARIO.meteor7, PROJECT.meteor6],
-  );
-
-  // The scenario stress-tests the sponsor's promise without touching what the
-  // paperwork actually said.
-  await client.query(
-    `insert into scenario_deal_terms (scenario_id, project_id, target_return_bp, hold_months)
-     values ($1, $2, 1900, null)`,
-    [SCENARIO.meteor7, PROJECT.meteor6],
   );
 }
 

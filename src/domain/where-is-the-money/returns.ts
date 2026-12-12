@@ -51,6 +51,7 @@ import {
   balanceOn,
   contributionsBetween,
   firstBalanceWithin,
+  positionContributionsBetween,
 } from "./balance-history";
 import { projectLine, projectLineId } from "./line-sources";
 
@@ -114,6 +115,14 @@ export function accountReturnInput(
   if (end === null) return null;
 
   let contributions = contributionsBetween(account, updates, standing, start.on, end.on);
+  // A Position's Contribution is read over the dates compared, because a sum of
+  // Positions is dated by its oldest part (see positionContributionsBetween).
+  const positionsAfter = opening === null ? start.on : from;
+  const positionsThrough = closing === null ? (account.closedOn as CalendarDate) : to;
+  contributions = add(
+    contributions,
+    positionContributionsBetween(account, positions, positionsAfter, positionsThrough),
+  );
   if (opening === null) contributions = add(contributions, start.amount);
   if (closing === null) contributions = subtract(contributions, end.amount);
 

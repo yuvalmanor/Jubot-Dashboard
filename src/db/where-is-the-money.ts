@@ -19,7 +19,7 @@ import type { Money } from "@/domain/money/money";
 import type { Project } from "@/domain/projects/projects";
 import { type CalendarDate, dateKey, parseDateKey } from "@/domain/time/calendar-date";
 
-import { query, withTransaction } from "./client";
+import { type TransactionQuery, query, withTransaction } from "./client";
 
 /**
  * Reading and writing Where Is The Money (ADR 0007): Accounts in their new shape,
@@ -122,8 +122,8 @@ function toBalanceUpdate(row: BalanceRow): BalanceUpdate {
 }
 
 /** Every balance ever typed. The history is small — a few rows per Account per month. */
-export async function loadBalanceUpdates(): Promise<readonly BalanceUpdate[]> {
-  const rows = await query<BalanceRow>(
+export async function loadBalanceUpdates(run: TransactionQuery = query): Promise<readonly BalanceUpdate[]> {
+  const rows = await run<BalanceRow>(
     `select account_id, to_char("on", 'YYYY-MM-DD') as "on",
             amount_minor::text as amount_minor, currency,
             contribution_minor::text as contribution_minor
@@ -227,8 +227,8 @@ function toMapPosition(row: MapPositionRow): MapPosition {
 const POSITION_COLUMNS = `id, account_id, security_id, name, to_char(closed_on, 'YYYY-MM-DD') as closed_on`;
 
 /** Every Position, removed ones included: their amounts are part of the past. */
-export async function loadMapPositions(): Promise<readonly MapPosition[]> {
-  const rows = await query<MapPositionRow>(`select ${POSITION_COLUMNS} from positions`);
+export async function loadMapPositions(run: TransactionQuery = query): Promise<readonly MapPosition[]> {
+  const rows = await run<MapPositionRow>(`select ${POSITION_COLUMNS} from positions`);
   return rows.map(toMapPosition);
 }
 
@@ -243,13 +243,15 @@ interface PositionBalanceRow extends Record<string, unknown> {
   on: string;
   amount_minor: string;
   currency: string;
+  contribution_minor: string | null;
 }
 
 /** Every Position amount, in its Account's currency — which is where the currency is kept. */
-export async function loadPositionBalances(): Promise<readonly PositionUpdate[]> {
-  const rows = await query<PositionBalanceRow>(
+export async function loadPositionBalances(run: TransactionQuery = query): Promise<readonly PositionUpdate[]> {
+  const rows = await run<PositionBalanceRow>(
     `select b.position_id, to_char(b."on", 'YYYY-MM-DD') as "on",
-            b.amount_minor::text as amount_minor, a.currency
+            b.amount_minor::text as amount_minor, a.currency,
+            b.contribution_minor::text as contribution_minor
        from position_balances b
        join positions p on p.id = b.position_id
        join accounts  a on a.id = p.account_id`,
@@ -261,6 +263,8 @@ export async function loadPositionBalances(): Promise<readonly PositionUpdate[]>
       positionId: row.position_id,
       on: parseDateKey(row.on),
       amount: money(minor(row.amount_minor, what), row.currency),
+      contribution:
+        row.contribution_minor === null ? null : money(minor(row.contribution_minor, what), row.currency),
     };
   });
 }
@@ -274,7 +278,10 @@ function positionBalanceValues(update: PositionUpdate): unknown[] {
   return [update.positionId, dateKey(update.on), update.amount.minorUnits];
 }
 
-/** Write a day's amount for a Position. A second update on the same day replaces the first. */
+/**
+ * Write a day's amount for a Position. A second update on the same day replaces the
+ * amount and keeps whatever Contribution a Deposit noted on it.
+ */
 export async function savePositionBalance(update: PositionUpdate): Promise<void> {
   await query(UPSERT_POSITION_BALANCE, positionBalanceValues(update));
 }

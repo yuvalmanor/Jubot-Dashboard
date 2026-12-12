@@ -20,6 +20,10 @@ const nextConfig: NextConfig = {
       { source: "/snapshots/:path*", destination: "/where-is-the-money", permanent: false },
       { source: "/accounts", destination: "/where-is-the-money", permanent: false },
       { source: "/accounts/:path*", destination: "/where-is-the-money", permanent: false },
+      // The old לוח תכנון — scenarios, funding plans, the comparison — gave way to
+      // חסכונות. Its tables were dropped with their data.
+      { source: "/planning", destination: "/savings", permanent: false },
+      { source: "/planning/:path*", destination: "/savings", permanent: false },
     ];
   },
 };

@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
  * and asserts that no statement in it writes a recorded table, and that no file in
  * it imports another area's writer to reach one through somebody else's function.
  *
- * The same shape as `writes-nothing-recorded.test.ts` in לוח תכנון, and for the
+ * The same shape as `savings-writes-no-entry.test.ts` in חסכונות, and for the
  * same reason: a rule worth stating is worth a guard that keeps it from eroding
  * one query at a time.
  */
@@ -46,7 +46,6 @@ const RECORDED_TABLES = [
   "snapshot_rates",
   "accounts",
   "positions",
-  "earmarks",
   "projects",
   "funding_legs",
   "project_expenses",

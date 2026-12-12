@@ -551,7 +551,9 @@ deposits whose day falls inside it, whole.
 Any other balance can note a "הפקדה" beside it in the editor
 (`account_balances.contribution_minor`). Retyping today's balance keeps the noted amount,
 because the editor fills it in. An Account updated through Positions has no row of its own
-to note one on.
+to note one on by hand; a Deposit notes its Contribution on the Positions it bought
+(`position_balances.contribution_minor`), and retyping a Position's amount the same day keeps
+it.
 
 The תשואה section (`returns.ts`, `?from=&to=`) gives, per line, per Asset Class and in total:
 the change, the Contributions, the return and, for a dollar line, the rate effect. Four rules
@@ -587,8 +589,8 @@ one, and one closed on the date is gone that day. The reading is named by its da
   every day a balance or a Position amount was typed, plus today. History begins with the
   first typed balance. Nothing is migrated from the Snapshot tables.
 
-שווי נטו, the home page's reconciliation, the Annual Review, the planning board's free-liquid
-seed and the Project page all read through it, and their own analytics are unchanged. The
+שווי נטו, the home page's reconciliation, the Annual Review and the Project page all read
+through it, and their own analytics are unchanged. The
 Annual Review restates 31 December (or today while the year is open). Its closing rate and
 share price are seeded from the stored Bank of Israel rate and the RSU page's last recorded
 price, and which reading the year closed on is no longer a frozen fact.
@@ -601,9 +603,8 @@ screens — `/snapshots`, a snapshot's page, the comparison and `/accounts` — 
 routes redirect to `/where-is-the-money` (`next.config.ts`). The `snapshots`,
 `snapshot_rates` and `snapshot_lines` tables, and `annual_reviews.closing_snapshot_id`, are
 still in the database, untouched, and nothing writes them. `src/domain/snapshot` stays,
-because the Snapshot shape is what the analytics read. Earmarks (ייעודים) lost their editing
-screen with `/accounts`; the ones already recorded still count in the planning board's free
-liquid money.
+because the Snapshot shape is what the analytics read. The snapshot-era Earmarks (ייעודים)
+were dropped with the old לוח תכנון, their one remaining reader.
 
 ## שווי נטו
 
@@ -735,7 +736,7 @@ to the agora and can sit a fraction of a ten-thousandth from the rate that produ
 **Deal Terms** are what the sponsor's paperwork stated — target return in whole basis points,
 hold period in months, the distribution pattern in the sponsor's own words, and which
 document it was read off. A promise and not a measurement: nothing in the system is derived
-from them, and Phase 15's Scenarios are what consume them.
+from them.
 
 Per [ADR 0003](docs/adr/0003-illiquid-assets-are-held-at-cost.md) a project's value in מיפוי
 is its **total cost** and stays there as the expense ledger is spent down: CGM 1 reads
@@ -848,50 +849,41 @@ as wrong; the remaining agora is that each component here is a real amount round
 cent once, where the sheet carried unrounded floats into a single total. Reproducing the
 sheet exactly would mean reproducing that, and this does not.
 
-## לוח תכנון
+## חסכונות
 
-`src/domain/planning/scenarios.ts` holds the what-ifs, and `/planning` reads them. A
-**Scenario** (תרחיש) is a thought with a name — "CGM 3 ב־2027" — and the whole point of it is
-that thinking it disturbs nothing. A **Funding Plan** (תוכנית מימון) is what a future
-investment needs and which sources would cover it: the *before* of a Project's Funding Legs,
-the same facts in the future tense.
+`/savings` is חסכונות ([ADR 0008](docs/adr/0008-marked-movements-write-dated-balances.md),
+[plan](plans/savings-and-planned-projects.md)). Its unit is the **Savings Plan**
+(`src/domain/savings/savings-plan.ts`): a name, a monthly amount, an optional target, an
+optional number of months and one Account, starting in the month it is created. What a plan
+has saved is the sum of its own movements (`savings_movements`), so a fund's growth never
+moves it. A plan with a target reads "X / Y · חודש n מתוך m" with a bar; one without reads
+"הופקדו X מאז …" with a small cumulative line.
 
-Three rules give the area its shape:
+The page opens on **החודש** (`the-month.ts`), the monthly ritual:
 
-- **It reads recorded data and writes none of it.** The only tables the planning screens
-  write are `scenarios`, `funding_plans` and `funding_plan_sources`; the מאזן, מיפוי,
-  the accounts and the projects are read and never touched. `src/domain/planning/
-  writes-nothing-recorded.test.ts` is the guard on that — it reads the area off disk and
-  fails on a write statement or on an imported writer, because a rule worth stating is worth
-  something that keeps it from eroding one query at a time. Removing a scenario deletes a
-  thought and not a fact: the cascade reaches its plan and its sources, and nothing recorded
-  is reachable from there.
-- **A planned source carries no rate and no date.** A future conversion has no rate yet, and
-  one written down before the money moved would be a number nobody used. Both arrive when the
-  plan is *executed* and its lines become real legs, which is Phase 16's work. Reading a
-  shekel source into a dollar plan therefore needs a rate handed in from outside: it is named
-  and dated on the screen, and a source that cannot be read at any rate the system holds is
-  listed beside the gap rather than converted at one nobody quoted — so the covered figure is
-  the *most* that is covered.
-- **A new scenario is seeded from what is recorded, and the seed states its vintage.** Free
-  liquid money out of the latest מיפוי — the נזילות bucket less what is already promised out of
-  it — is written in as a source marked `seeded`, stamped with that reading's own date. It
-  stays editable, because a plan is a what-if; what it is not is a figure of unknown
-  provenance. When the same figure now reads differently the screen says so and leaves the
-  line alone: silently moving a number somebody already decided against is the failure, not
-  the drift. A shortfall seeds nothing — a promise with nothing behind it is not money to
-  invest.
+1. **The עו"ש.** Which Account it is is chosen once (`settings`, key
+   `savings.source_account_id`). Deposits are greyed and refused until it has a balance dated
+   this month — typed here or on מיפוי, which write the same row.
+2. **The deposits.** One row per active plan, prefilled with its monthly amount. Confirming a
+   row is a **Deposit** (`deposit.ts`): the fund rises by X with +X noted as a Contribution,
+   the עו"ש falls by X with −X noted, and the row then reads "עו"ש A ← B". A brokerage row —
+   an Account with Positions — opens into one field per Position, with last month's amount
+   as a grey hint, the typed total against the plan's amount, and a field to add an index
+   fund. It is refused while none of the Account's Positions has an amount, because until
+   then the Account still reads its own typed balance. "אשר הכל" confirms every row with an
+   amount and skips a brokerage row nobody typed into; each Deposit reads the balances the
+   one before it left, inside one transaction.
 
-From those come the two answers the area exists for. The **gap** is `needs − Σ(sources)`,
-computed on every read with nowhere to store it, and being over-covered reads as a surplus
-rather than as a negative requirement. **Months to close it** is that gap over what the
-household actually saves a month, read through the Ledger so it is the same חיסכון the מאזן
-screens show, and rounded *up*: saving arrives in monthly lumps and a part-month closes
-nothing. The pace divides by the months that hold a figure rather than by the length of the
-window, states that denominator, and names the months that are only half recorded — an
-unfinished month understates its own חיסכון, so a pace resting on one is understated too.
+Above them: נחסך לפי המאזן (the month's household Saving, or "המאזן עוד לא מלא" while the
+month is not complete), מתוכנן, and נשאר בעו"ש — the עו"ש now less the monthly amount of
+every row not yet deposited.
 
-Where there is no answer the screen says which of four things is true rather than printing a
-number: nothing recorded to measure a pace over, a pace of nought or less at which the gap
-never closes, a gap and a pace in different currencies with no rate between them, or a plan
-the sources already cover.
+A Deposit on a day that already has a row adds to it, so one row per Account (or Position)
+per day still holds. **Undo** works on this month's Deposits only and subtracts what the
+Deposit added; after a later typed balance it removes only the Contribution, and a row the
+Deposit created, left with nothing noted, is removed. `savings_movement_rows` records which
+rows each Deposit touched and whether it created them. A Deposit writes no Entry —
+`src/domain/savings/savings-writes-no-entry.test.ts` reads the area off disk to keep it so.
+
+The old לוח תכנון — Scenarios, Funding Plans, the comparison, patterns and scenario Deal
+Terms — is gone with its tables and data; `/planning` redirects here.

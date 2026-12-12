@@ -108,9 +108,9 @@ describe("recording a balance", () => {
     );
   });
 
-  it("refuses a negative Contribution or one in another currency", () => {
-    expect(() => recordBalance(pension, today, money(10, "ILS"), money(-1, "ILS"))).toThrow(
-      BalanceUpdateRefusedError,
+  it("accepts a negative Contribution — money taken out — and refuses one in another currency", () => {
+    expect(recordBalance(pension, today, money(10, "ILS"), money(-1, "ILS")).contribution).toEqual(
+      money(-1, "ILS"),
     );
     expect(() => recordBalance(pension, today, money(10, "ILS"), money(1, "USD"))).toThrow(
       BalanceUpdateRefusedError,
