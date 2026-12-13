@@ -7,8 +7,9 @@ import type { FundBreakdown } from "@/domain/savings/earmarks";
  * src/domain/savings/earmarks.ts, so a fund reads the same wherever it is looked at.
  *
  * An Earmark's colour is its place in the fund's list, which both pages read in
- * the same order. חסר is drawn past the end of the balance, in red: the money a
- * plan counts on that is not there.
+ * the same order. Each Earmark is drawn at its full size; when the fund is short,
+ * the bar is as long as the Earmarks and its last stretch — as long as חסר — is
+ * hatched red over them: the money the plans count on that is not there.
  */
 
 const EARMARK_HUES = ["#2a78d6", "#eb6834", "#1baf7a", "#8a5cd1", "#d14f8a", "#b8860b"] as const;
@@ -45,7 +46,7 @@ export function EarmarkBar({
   return (
     <div data-earmarks={label}>
       <div
-        className="flex h-2.5 overflow-hidden rounded-full bg-stone-100"
+        className="relative flex h-2.5 overflow-hidden rounded-full bg-stone-100"
         role="img"
         aria-label={`${label}: ${segments.map((segment) => `${segment.name} ${shekels(segment.amount)}`).join(", ")}${
           isZero(missing) ? "" : `, חסר ${shekels(missing)}`
@@ -56,7 +57,10 @@ export function EarmarkBar({
         ))}
         {isZero(missing) ? null : (
           <div
+            data-missing="true"
+            className="absolute inset-y-0"
             style={{
+              insetInlineEnd: 0,
               width: `${width(missing)}%`,
               backgroundImage: `repeating-linear-gradient(45deg, ${MISSING_HUE} 0 3px, #fecaca 3px 6px)`,
             }}

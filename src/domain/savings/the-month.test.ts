@@ -205,3 +205,33 @@ describe("החודש and the plan's lifecycle", () => {
     expect(readTheMonth(input()).rows[0]?.funds).toEqual([]);
   });
 });
+
+describe("החודש after a plan was withdrawn this month", () => {
+  it("keeps its Deposit on the row and in מתוכנן, and asks nothing more of it", () => {
+    const outcome = deposit({ id: "d", plan: car, account: migdal, source: checking, on: TODAY, amount: ILS(20_000) }, STATE);
+    const after = afterDeposit(STATE, outcome);
+    const withdrawn = { ...car, archivedOn: TODAY };
+    const month = readTheMonth(
+      input({
+        plans: [withdrawn, emergency, investing],
+        deposits: [outcome.deposit],
+        movements: [
+          outcome.deposit.movement,
+          { id: "w", planId: "car", kind: "withdrawal", accountId: "migdal", on: TODAY, amount: ILS(-20_000) },
+        ],
+        updates: after.updates,
+        positions: after.positions,
+      }),
+    );
+    expect(month.rows[0]).toMatchObject({ status: "archived", deposits: [outcome.deposit] });
+    expect(month.planned).toEqual(ILS(32_000));
+    expect(month.deposited).toEqual(ILS(20_000));
+    expect(month.leftInSource).toEqual(ILS(22_000 - 12_000));
+  });
+
+  it("leaves out a plan withdrawn with no Deposit this month", () => {
+    const month = readTheMonth(input({ plans: [{ ...car, archivedOn: day(12, 1) }, emergency] }));
+    expect(month.rows.map((r) => r.plan.id)).toEqual(["emergency"]);
+    expect(month.planned).toEqual(ILS(2_000));
+  });
+});

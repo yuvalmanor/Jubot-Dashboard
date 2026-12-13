@@ -248,12 +248,12 @@ _Avoid_: goal, allocation, scenario; **Saving** (חיסכון) is `הכנסות 
 beside it only as "נחסך לפי המאזן"
 
 **Deposit** (הפקדה):
-The act of moving money from Yuval's עו"ש into a Savings Plan's Account, marked once in
-החודש. It raises the fund (or, for a brokerage Account, each Position bought), lowers the
+The act of moving money from Yuval's עו"ש into one of a Savings Plan's Accounts — by
+default the one its last Deposit went into — marked once in החודש. It raises the fund (or, for a brokerage Account, each Position bought), lowers the
 עו"ש by the same amount, and notes paired Contributions (+X and −X), so the household total
 on מיפוי does not move. It is refused until the עו"ש has a balance dated this month, it
-writes no Entry, and it can be undone only in the month it was made. The עו"ש is
-configured once, not chosen per plan.
+writes no Entry, and it can be undone only in the month it was made, and not once its
+plan was withdrawn. The עו"ש is configured once, not chosen per plan.
 _Avoid_: transfer, contribution (that is what a Deposit notes)
 
 **Withdrawal** (משיכה):
@@ -316,9 +316,10 @@ _Avoid_: before, immature, unvested (unvested is a different thing entirely)
   the canonical example of two **Personal Categories** sharing one **Household Category**.
 - There is no transfer concept in the מאזן. Money moved into savings or projects is not
   recorded there at all; it appears as balances moving on מיפוי. Revised (2026-12-12): a
-  **Deposit** marked in החודש is the one movement the system records, and it records it
-  only as balances moving on מיפוי, with paired Contributions — never as an Entry
-  (ADR 0008).
+  **Deposit** marked in החודש is a movement the system records, and it records it only as
+  balances moving on מיפוי, with paired Contributions — never as an Entry (ADR 0008).
+  A **Withdrawal** (2026-12-13) is the second, recorded the same way with a negative
+  Contribution on each fund.
 - A Project's Pot and Expenses and its Total Cost could disagree. Resolved for now
   (2026-12-04): מיפוי uses Total Cost alone and ignores the Pot; whether the Pot stays at
   all is set aside.
