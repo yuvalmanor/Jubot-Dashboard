@@ -1,5 +1,5 @@
 import type { Project } from "@/domain/projects/projects";
-import { SAVINGS_CURRENCY } from "@/domain/savings/savings-plan";
+import { InvalidSavingsPlanError, SAVINGS_CURRENCY } from "@/domain/savings/savings-plan";
 import { type MapAccount, isListed } from "@/domain/where-is-the-money/account";
 import { accountsCarriedByLines, typedAccounts } from "@/domain/where-is-the-money/line-sources";
 import { type MapPosition, positionsOf } from "@/domain/where-is-the-money/position";
@@ -34,4 +34,27 @@ export function sourceCandidates(context: AccountContext): readonly MapAccount[]
 /** What a plan may deposit into: any shekel line but the עו"ש itself. */
 export function planAccounts(context: AccountContext): readonly MapAccount[] {
   return shekelLines(context).filter((account) => account.id !== context.sourceAccountId);
+}
+
+/**
+ * Refuse Accounts a plan may not deposit into. `added` must each be one
+ * `planAccounts` offers; `all`, the plan's whole list, is either one or more funds
+ * or a single Account updated through Positions — a brokerage Account is not split
+ * into Earmarks, so it is never one fund among several.
+ */
+export function checkPlanAccounts(context: AccountContext, added: readonly string[], all: readonly string[] = added): void {
+  const allowed = planAccounts(context);
+  if (all.length === 0) throw new InvalidSavingsPlanError("יש לבחור לפחות קרן אחת");
+  if (added.some((id) => !allowed.some((account) => account.id === id))) {
+    throw new InvalidSavingsPlanError("יש לבחור חשבון שקלי פתוח שאינו העו״ש");
+  }
+  const brokerage = all.filter((id) => positionsOf(context.positions, id).length > 0);
+  if (brokerage.length > 0 && all.length > 1) {
+    throw new InvalidSavingsPlanError("חשבון עם החזקות הוא החשבון היחיד של התוכנית");
+  }
+}
+
+/** Whether an Account is split into Earmarks: a fund, not one updated through Positions. */
+export function isEarmarkedFund(account: MapAccount, positions: readonly MapPosition[]): boolean {
+  return positionsOf(positions, account.id).length === 0;
 }

@@ -2,11 +2,13 @@ import type { Route } from "next";
 import Link from "next/link";
 
 import { AppHeader } from "@/components/app-header";
+import { EarmarkBar } from "@/components/earmark-bar";
 import { DatabaseNotConfiguredError } from "@/db/client";
 import type { DatedRate } from "@/db/money-settings";
 import { type Person, findPersonByEmail, listPeople } from "@/db/people";
 import { loadFundingLegs, loadProjectValuations, loadProjects } from "@/db/projects";
 import { loadRsuRecords } from "@/db/rsu";
+import { loadSavingsMovements, loadSavingsPlans } from "@/db/savings";
 import { loadHouseholdSettings } from "@/db/settings";
 import { type UsdRateReading, readUsdRate } from "@/db/usd-rate";
 import {
@@ -18,6 +20,7 @@ import {
   loadStandingContributions,
   loadUsdRateHistory,
 } from "@/db/where-is-the-money";
+import { type FundBreakdown, earmarkedFunds } from "@/domain/savings/earmarks";
 import {
   type Currency,
   type ExchangeRate,
@@ -193,6 +196,8 @@ interface Row {
   readonly monthly: StandingContribution | null;
   /** The Contribution noted beside today's update, so typing over it again keeps it. */
   readonly todayContribution: Money | null;
+  /** A fund's Earmarks, the same bar חסכונות shows; null for an Account no plan uses. */
+  readonly earmarks: { readonly breakdown: FundBreakdown; readonly names: ReadonlyMap<string, string> } | null;
 }
 
 interface RsuReading {
@@ -250,7 +255,7 @@ async function loadPage(
     }
     const now = new Date();
     const today = dateOf(now);
-    const [people, accounts, updates, positions, positionUpdates, projects, settings, rsuRecords, rate, standing] =
+    const [people, accounts, updates, positions, positionUpdates, projects, settings, rsuRecords, rate, standing, plans, movements] =
       await Promise.all([
         listPeople(),
         loadMapAccounts(),
@@ -262,6 +267,8 @@ async function loadPage(
         loadRsuRecords(),
         readUsdRate(now),
         loadStandingContributions(),
+        loadSavingsPlans(),
+        loadSavingsMovements(),
       ]);
     // Read after today's rate, which reading it may just have stored.
     const [legs, valuations, totalCosts, rates] = await Promise.all([
@@ -275,6 +282,10 @@ async function loadPage(
     // same money is not on the page twice.
     const carried = accountsCarriedByLines({ projects, rsuAccountId: settings.rsuAccountId });
     const history = { positions, updates: positionUpdates };
+    const funds = new Map(
+      earmarkedFunds({ accounts, updates, positions: history, plans, movements, today }).map((fund) => [fund.account.id, fund.breakdown]),
+    );
+    const planNames = new Map(plans.map((plan) => [plan.id, plan.name]));
     const rows: Row[] = typedAccounts(accounts.filter(isListed), carried).map((account) => {
       const balance = balanceOn(account, updates, today, history);
       const typedToday = updates.find((update) => update.accountId === account.id && datesEqual(update.on, today));
@@ -285,6 +296,7 @@ async function loadPage(
         positions: positionRows(account, positions, positionUpdates, today),
         monthly: account.bucket === "pension" ? standingContributionOn(account, standing, today) : null,
         todayContribution: typedToday?.contribution ?? null,
+        earmarks: funds.has(account.id) ? { breakdown: funds.get(account.id)!, names: planNames } : null,
       };
     });
 
@@ -826,7 +838,7 @@ function BucketSection({
 }
 
 function AccountLine({ row, inShekels, holder }: { row: Row; inShekels: Money | null; holder: string | null }) {
-  const { account, balance, staleness, positions, monthly, todayContribution } = row;
+  const { account, balance, staleness, positions, monthly, todayContribution, earmarks } = row;
   const stale = staleness?.stale ?? false;
   const throughPositions = positions.length > 0;
   const figure = (
@@ -869,6 +881,14 @@ function AccountLine({ row, inShekels, holder }: { row: Row; inShekels: Money | 
             <PositionsPanel account={account} positions={positions} />
           </details>
         ) : null}
+        {earmarks === null ? null : (
+          <details className="mt-1" data-earmarks-panel={account.id}>
+            <summary className="cursor-pointer text-xs font-medium text-stone-600 hover:text-stone-900">ייעודים</summary>
+            <div className="mt-2 w-64 max-w-full">
+              <EarmarkBar breakdown={earmarks.breakdown} names={earmarks.names} label={account.name} />
+            </div>
+          </details>
+        )}
         <details className="mt-1">
           <summary className="cursor-pointer text-xs text-stone-500 hover:text-stone-900">ניהול</summary>
           <ManageAccount account={account} throughPositions={throughPositions} monthly={monthly} />

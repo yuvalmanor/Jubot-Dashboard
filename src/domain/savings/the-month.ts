@@ -20,7 +20,14 @@ import type { BalanceUpdate } from "@/domain/where-is-the-money/balance-history"
 import { type MapPosition, positionsOf } from "@/domain/where-is-the-money/position";
 
 import { type RecordedDeposit, sourceUpdatedThisMonth } from "./deposit";
-import { type SavingsPlan, SAVINGS_CURRENCY, isActivePlan } from "./savings-plan";
+import {
+  type PlanStatus,
+  type SavingsMovement,
+  type SavingsPlan,
+  SAVINGS_CURRENCY,
+  depositAccountOf,
+  planStatus,
+} from "./savings-plan";
 
 /** The עו"ש step. */
 export interface SourceStep {
@@ -41,7 +48,12 @@ export interface PositionField {
 
 export interface MonthRow {
   readonly plan: SavingsPlan;
+  /** Whether the plan still asks for money; a finished one stays only to show this month's Deposits. */
+  readonly status: PlanStatus;
+  /** The Account the Deposit goes into unless another is picked: the last one used. */
   readonly account: MapAccount | null;
+  /** The funds the Deposit may go into, when the plan has more than one. */
+  readonly funds: readonly MapAccount[];
   /** A brokerage row opens into one field per Position. */
   readonly brokerage: boolean;
   readonly positions: readonly PositionField[];
@@ -78,6 +90,8 @@ export interface TheMonthInput {
   readonly today: CalendarDate;
   readonly plans: readonly SavingsPlan[];
   readonly deposits: readonly RecordedDeposit[];
+  /** Every plan's movements: what each holds decides whether it is finished. */
+  readonly movements: readonly SavingsMovement[];
   readonly accounts: readonly MapAccount[];
   readonly sourceAccountId: string | null;
   readonly updates: readonly BalanceUpdate[];
@@ -124,15 +138,28 @@ export function readTheMonth(input: TheMonthInput): TheMonth {
           updatedThisMonth: sourceUpdatedThisMonth(sourceAccount, updates, today),
         };
 
-  const rows: MonthRow[] = input.plans.filter(isActivePlan).map((plan) => {
-    const account = byId.get(plan.defaultAccountId) ?? null;
-    const own = account === null ? [] : positionsOf(positions.positions, account.id);
+  // A plan that finished this month — its target reached by this month's Deposit —
+  // keeps its row, so the Deposit can still be seen and undone.
+  const shown = input.plans.flatMap((plan) => {
+    const status = planStatus(plan, input.movements, today);
     const deposits = input.deposits
       .filter((deposit) => deposit.movement.planId === plan.id && inMonth(deposit, month))
       .sort((left, right) => compareDates(left.movement.on, right.movement.on));
+    return status === "active" || deposits.length > 0 ? [{ plan, status, deposits }] : [];
+  });
+
+  const rows: MonthRow[] = shown.map(({ plan, status, deposits }) => {
+    const account = byId.get(depositAccountOf(plan, input.movements)) ?? null;
+    const own = account === null ? [] : positionsOf(positions.positions, account.id);
+    const funds = plan.accountIds.flatMap((id) => {
+      const fund = byId.get(id);
+      return fund === undefined || fund.closedOn !== null || positionsOf(positions.positions, id).length > 0 ? [] : [fund];
+    });
     return {
       plan,
+      status,
       account,
+      funds: own.length > 0 || funds.length < 2 ? [] : funds,
       brokerage: own.length > 0,
       positions: own.map((position) => ({
         position,
@@ -145,9 +172,12 @@ export function readTheMonth(input: TheMonthInput): TheMonth {
     };
   });
 
+  // מתוכנן is this month's plan: every row shown, a plan finished by this month's
+  // Deposit included. What is still to go out is only what active plans still ask.
+  const asking = rows.filter((row) => row.status === "active");
   const planned = rows.reduce((total, row) => add(total, row.plan.monthly), zero(SAVINGS_CURRENCY));
   const deposited = rows.reduce((total, row) => add(total, row.deposited), zero(SAVINGS_CURRENCY));
-  const outstanding = rows
+  const outstanding = asking
     .filter((row) => row.deposits.length === 0)
     .reduce((total, row) => add(total, row.plan.monthly), zero(SAVINGS_CURRENCY));
 

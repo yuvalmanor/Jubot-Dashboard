@@ -99,6 +99,10 @@ describe("a plan's card", () => {
       progress: 0.75,
       month: 4,
       of: 6,
+      status: "active",
+      behind: null,
+      split: [{ accountId: "migdal", amount: ILS(90_000) }],
+      withdrawn: ILS(0),
     });
   });
 
@@ -119,6 +123,10 @@ describe("a plan's card", () => {
       since: calendarMonth(2026, 1),
       month: 4,
       of: null,
+      status: "active",
+      behind: null,
+      split: [{ accountId: "ibi", amount: ILS(18_000) }],
+      withdrawn: ILS(0),
       series: [
         { month: calendarMonth(2026, 1), total: ILS(10_000) },
         { month: calendarMonth(2026, 2), total: ILS(10_000) },

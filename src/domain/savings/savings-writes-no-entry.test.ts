@@ -20,7 +20,9 @@ const path = (...parts: string[]) => join(REPOSITORY_ROOT, ...parts);
 const SAVINGS_DIR = path("src", "app", "savings");
 const SAVINGS_SOURCES = [
   path("src", "db", "savings.ts"),
-  ...readdirSync(SAVINGS_DIR).map((name) => join(SAVINGS_DIR, name)),
+  ...readdirSync(SAVINGS_DIR, { recursive: true, encoding: "utf8" })
+    .filter((name) => /\.tsx?$/.test(name))
+    .map((name) => join(SAVINGS_DIR, name)),
 ];
 
 const LEDGER_TABLES = ["entries", "personal_categories", "household_categories", "category_assignments"];
@@ -36,6 +38,7 @@ function writesTo(source: string, table: string): boolean {
 describe("חסכונות writes nothing the מאזן counts", () => {
   it("finds the area on disk", () => {
     expect(SAVINGS_SOURCES.length).toBeGreaterThan(2);
+    expect(SAVINGS_SOURCES.some((file) => file.includes("[id]"))).toBe(true);
   });
 
   it.each(SAVINGS_SOURCES)("%s writes no ledger table", (file) => {

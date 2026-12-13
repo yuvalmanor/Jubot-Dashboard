@@ -50,6 +50,7 @@ function input(overrides: Partial<TheMonthInput> = {}): TheMonthInput {
     today: TODAY,
     plans: [car, emergency, investing, archived],
     deposits: [],
+    movements: (overrides.deposits ?? []).map((recorded) => recorded.movement),
     accounts: [checking, migdal, ibi],
     sourceAccountId: "checking",
     updates: STATE.updates,
@@ -150,5 +151,57 @@ describe("splitting a money-market total into its funds", () => {
     expect(after).toEqual(before);
     // November still reads the total as it was.
     expect(totalOn([checking, { ...total, closedOn: TODAY }, ...funds], updates, day(11, 15))).toEqual(ILS(220_000));
+  });
+});
+
+describe("החודש and the plan's lifecycle", () => {
+  const earlier = (id: string, month: number, shekels: number, accountId = "migdal") => ({
+    id,
+    planId: "car",
+    kind: "deposit" as const,
+    accountId,
+    on: day(month, 10),
+    amount: ILS(shekels),
+  });
+
+  it("leaves out a plan that reached its target, from the rows and from מתוכנן", () => {
+    const month = readTheMonth(input({ movements: [earlier("1", 9, 60_000), earlier("2", 10, 60_000)] }));
+    expect(month.rows.map((r) => r.plan.id)).toEqual(["emergency", "investing"]);
+    expect(month.planned).toEqual(ILS(12_000));
+  });
+
+  it("keeps the row of a plan this month's Deposit finished, so it can be undone", () => {
+    const outcome = deposit({ id: "d", plan: car, account: migdal, source: checking, on: TODAY, amount: ILS(20_000) }, STATE);
+    const after = afterDeposit(STATE, outcome);
+    const month = readTheMonth(
+      input({
+        deposits: [outcome.deposit],
+        movements: [earlier("1", 9, 50_000), earlier("2", 10, 50_000), outcome.deposit.movement],
+        updates: after.updates,
+        positions: after.positions,
+      }),
+    );
+    expect(month.rows[0]).toMatchObject({ status: "completed", deposits: [outcome.deposit] });
+    expect(month.planned).toEqual(ILS(32_000));
+    expect(month.leftInSource).toEqual(ILS(22_000 - 12_000));
+  });
+
+  it("offers a plan's funds, defaulting to the one last used", () => {
+    const harel = account("harel", "הראל");
+    const spread = buildSavingsPlan("car", {
+      name: "רכב",
+      monthly: ILS(20_000),
+      target: ILS(120_000),
+      months: 6,
+      startMonth: calendarMonth(2026, 9),
+      accountId: "migdal",
+      accountIds: ["migdal", "harel"],
+    });
+    const month = readTheMonth(
+      input({ plans: [spread], accounts: [checking, migdal, harel, ibi], movements: [earlier("1", 10, 20_000, "harel")] }),
+    );
+    expect(month.rows[0]?.account?.id).toBe("harel");
+    expect(month.rows[0]?.funds.map((fund) => fund.id)).toEqual(["migdal", "harel"]);
+    expect(readTheMonth(input()).rows[0]?.funds).toEqual([]);
   });
 });

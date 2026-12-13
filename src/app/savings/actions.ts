@@ -1,16 +1,20 @@
 "use server";
 
+import type { Route } from "next";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { loadProjects } from "@/db/projects";
 import {
   insertSavingsPlan,
+  loadSavingsMovements,
   loadSavingsPlans,
   loadSourceAccountId,
   saveSourceAccountId,
   undoStoredDeposit,
+  updateSavingsPlan,
   writeDeposits,
+  writePlanMovements,
 } from "@/db/savings";
 import { loadHouseholdSettings } from "@/db/settings";
 import {
@@ -20,7 +24,7 @@ import {
   loadMapPositions,
   saveBalance,
 } from "@/db/where-is-the-money";
-import { InvalidMoneyError, type Money, parseMoneyInput } from "@/domain/money/money";
+import { InvalidMoneyError, type Money, format, parseMoneyInput } from "@/domain/money/money";
 import {
   type BalanceState,
   type DepositOutcome,
@@ -32,13 +36,28 @@ import {
   rowsToConfirm,
   undoDeposit,
 } from "@/domain/savings/deposit";
-import { InvalidSavingsPlanError, SAVINGS_CURRENCY, type SavingsPlan, buildSavingsPlan, isActivePlan } from "@/domain/savings/savings-plan";
+import { EarmarkRefusedError, assignFree, earmarksIn, fundBreakdown } from "@/domain/savings/earmarks";
+import {
+  InvalidSavingsPlanError,
+  SAVINGS_CURRENCY,
+  type SavingsMovement,
+  type SavingsPlan,
+  createSavingsPlan,
+  depositAccountOf,
+  editSavingsPlan,
+  extendSavingsPlan,
+  isArchived,
+  planStatus,
+} from "@/domain/savings/savings-plan";
+import { type FundWithdrawal, WithdrawalRefusedError, withdraw } from "@/domain/savings/withdrawal";
 import { dateOf, datesEqual, monthContaining } from "@/domain/time/calendar-date";
+import { tryParseMonthKey } from "@/domain/time/calendar-month";
+import { balanceOn } from "@/domain/where-is-the-money/balance-history";
 import { BalanceUpdateRefusedError, recordBalance } from "@/domain/where-is-the-money/balance-history";
 import { InvalidMapPositionError, buildMapPosition, positionsOf } from "@/domain/where-is-the-money/position";
 import { requireHouseholdEmail } from "@/session";
 
-import { planAccounts, sourceCandidates } from "./eligible";
+import { checkPlanAccounts, planAccounts, sourceCandidates } from "./eligible";
 
 /**
  * Every write on חסכונות. Either Person may write any of it, and every date is
@@ -55,9 +74,18 @@ function readText(form: FormData, name: string): string {
   return typeof value === "string" ? value : "";
 }
 
-function backTo(params: Record<string, string>): never {
+function backTo(params: Record<string, string>, page = PAGE): never {
   const search = new URLSearchParams(params).toString();
-  redirect(search.length === 0 ? PAGE : `${PAGE}?${search}`);
+  redirect((search.length === 0 ? page : `${page}?${search}`) as Route);
+}
+
+function planPage(planId: string): string {
+  return `${PAGE}/${encodeURIComponent(planId)}`;
+}
+
+function revalidateAll(): void {
+  revalidatePath(PAGE, "layout");
+  revalidatePath("/where-is-the-money");
 }
 
 function failureOf(error: unknown): { error: SavingsErrorCode; detail: string } {
@@ -66,6 +94,8 @@ function failureOf(error: unknown): { error: SavingsErrorCode; detail: string } 
   if (error instanceof DepositRefusedError) return { error: "refused", detail: error.message };
   if (error instanceof BalanceUpdateRefusedError) return { error: "refused", detail: error.message };
   if (error instanceof InvalidMapPositionError) return { error: "refused", detail: error.message };
+  if (error instanceof EarmarkRefusedError) return { error: "refused", detail: error.message };
+  if (error instanceof WithdrawalRefusedError) return { error: "refused", detail: error.message };
   return { error: "failed", detail: error instanceof Error ? error.message : String(error) };
 }
 
@@ -114,8 +144,7 @@ export async function updateSourceBalance(form: FormData): Promise<void> {
   } catch (error) {
     backTo(failureOf(error));
   }
-  revalidatePath(PAGE);
-  revalidatePath("/where-is-the-money");
+  revalidateAll();
   backTo({ done: "source-balance" });
 }
 
@@ -125,35 +154,151 @@ function optionalMoney(form: FormData, name: string): Money | null {
   return parseMoneyInput(readText(form, name), SAVINGS_CURRENCY);
 }
 
+function readMonths(form: FormData): number | null {
+  const text = readText(form, "months").trim();
+  return text.length === 0 ? null : Number(text);
+}
+
+/**
+ * A new plan. It starts this month, unless a plan without a target names the month
+ * it really began; an opening figure is what was deposited before Jubot.
+ */
 export async function createPlan(form: FormData): Promise<void> {
   await requireHouseholdEmail();
   let name = "";
   try {
     const context = await carriedContext();
     const accountId = readText(form, "accountId");
-    if (!planAccounts(context).some((account) => account.id === accountId)) {
-      throw new InvalidSavingsPlanError("יש לבחור חשבון שקלי פתוח שאינו העו״ש");
-    }
-    const monthsText = readText(form, "months").trim();
-    const months = monthsText.length === 0 ? null : Number(monthsText);
+    checkPlanAccounts(context, [accountId]);
     const monthly = optionalMoney(form, "monthly");
     if (monthly === null) throw new InvalidSavingsPlanError("יש להקליד סכום חודשי");
     const today = dateOf(new Date());
-    const plan = buildSavingsPlan(crypto.randomUUID(), {
-      name: readText(form, "name"),
-      monthly,
-      target: optionalMoney(form, "target"),
-      months,
-      startMonth: monthContaining(today),
-      accountId,
-    });
-    name = plan.name;
-    await insertSavingsPlan(plan, today);
+    const startText = readText(form, "startMonth").trim();
+    const startMonth = startText.length === 0 ? monthContaining(today) : tryParseMonthKey(startText);
+    if (startMonth === null) throw new InvalidSavingsPlanError("חודש ההתחלה אינו תקין");
+    const opening = optionalMoney(form, "opening");
+    const created = createSavingsPlan(
+      crypto.randomUUID(),
+      { name: readText(form, "name"), monthly, target: optionalMoney(form, "target"), months: readMonths(form), startMonth, accountId },
+      today,
+      opening === null ? null : { id: crypto.randomUUID(), amount: opening },
+    );
+    name = created.plan.name;
+    await insertSavingsPlan(created.plan, today, created.movements);
   } catch (error) {
     backTo(failureOf(error));
   }
-  revalidatePath(PAGE);
+  revalidateAll();
   backTo({ done: `plan:${name}` });
+}
+
+/** Edit a plan: its name, amounts, period and funds. Past movements stay as recorded. */
+export async function updatePlan(planId: string, form: FormData): Promise<void> {
+  await requireHouseholdEmail();
+  try {
+    const context = await carriedContext();
+    const accountIds = form.getAll("accountIds").filter((value): value is string => typeof value === "string");
+    const defaultAccountId = readText(form, "defaultAccountId");
+    const monthly = optionalMoney(form, "monthly");
+    if (monthly === null) throw new InvalidSavingsPlanError("יש להקליד סכום חודשי");
+    const target = optionalMoney(form, "target");
+    const months = readMonths(form);
+    const updated = await updateSavingsPlan(planId, (plan, movements) => {
+      // A fund the plan already uses stays allowed even if it would no longer be
+      // offered for a new plan, so an edit never fails over an unrelated fund.
+      checkPlanAccounts(context, accountIds.filter((id) => !plan.accountIds.includes(id)), accountIds);
+      return editSavingsPlan(
+        plan,
+        { name: readText(form, "name"), monthly, target, months, accountIds, defaultAccountId },
+        movements,
+      );
+    });
+    if (updated === null) throw new InvalidSavingsPlanError("התוכנית אינה קיימת");
+  } catch (error) {
+    backTo(failureOf(error), planPage(planId));
+  }
+  revalidateAll();
+  backTo({ done: "edited" }, planPage(planId));
+}
+
+/** Give a plan whose period ended — or is ending — more months, from this month on. */
+export async function extendPlan(planId: string, form: FormData): Promise<void> {
+  await requireHouseholdEmail();
+  try {
+    const extra = Number(readText(form, "extra").trim() || "1");
+    const today = dateOf(new Date());
+    const updated = await updateSavingsPlan(planId, (plan) => extendSavingsPlan(plan, extra, today));
+    if (updated === null) throw new InvalidSavingsPlanError("התוכנית אינה קיימת");
+  } catch (error) {
+    backTo(failureOf(error), planPage(planId));
+  }
+  revalidateAll();
+  backTo({ done: "extended" }, planPage(planId));
+}
+
+// --- Earmarks: assigning פנוי, and the Withdrawal ------------------------------------
+
+/** Assign some of a fund's פנוי to a plan. Nothing but what the plan counts moves. */
+export async function assignFreeAction(accountId: string, form: FormData): Promise<void> {
+  await requireHouseholdEmail();
+  try {
+    const amount = optionalMoney(form, "amount");
+    if (amount === null) throw new EarmarkRefusedError("יש להקליד סכום");
+    const planId = readText(form, "planId");
+    const accounts = await loadMapAccounts();
+    const account = accounts.find((candidate) => candidate.id === accountId);
+    if (account === undefined) throw new EarmarkRefusedError("הקרן אינה קיימת");
+    const today = dateOf(new Date());
+    await writePlanMovements(({ plans, movements, balances }) => {
+      const plan = plans.find((candidate) => candidate.id === planId);
+      if (plan === undefined) throw new EarmarkRefusedError("התוכנית אינה קיימת");
+      const balance = balanceOn(account, balances.updates, today, balances.positions);
+      if (balance === null) throw new EarmarkRefusedError(`ל${account.name} אין יתרה`);
+      const breakdown = fundBreakdown(balance.amount, earmarksIn(accountId, movements));
+      const assignment = assignFree({ id: crypto.randomUUID(), plan, accountId, amount, on: today }, breakdown);
+      return { movements: [assignment], rows: [], balances: [], archive: null };
+    });
+  } catch (error) {
+    backTo(failureOf(error));
+  }
+  revalidateAll();
+  backTo({ done: "assigned" });
+}
+
+/**
+ * משיכה: what leaves each fund, prefilled from the plan's Earmarks. The funds go
+ * down on מיפוי, what the Earmarks had left returns to פנוי, and the plan moves to
+ * the archive.
+ */
+export async function withdrawAction(planId: string, form: FormData): Promise<void> {
+  await requireHouseholdEmail();
+  let withdrawn = "";
+  try {
+    const accounts = await loadMapAccounts();
+    const today = dateOf(new Date());
+    const amounts: FundWithdrawal[] = [];
+    for (const [key, value] of form.entries()) {
+      if (!key.startsWith("withdraw:") || typeof value !== "string") continue;
+      const amount = parseMoneyInput(value, SAVINGS_CURRENCY);
+      if (amount !== null) amounts.push({ accountId: key.slice("withdraw:".length), amount });
+    }
+    await writePlanMovements(({ plans, movements, balances }) => {
+      const plan = plans.find((candidate) => candidate.id === planId);
+      if (plan === undefined) throw new WithdrawalRefusedError("התוכנית אינה קיימת");
+      const outcome = withdraw({ plan, accounts, on: today, amounts, newId: () => crypto.randomUUID() }, movements, balances);
+      withdrawn = format(outcome.withdrawn, { withMinorUnits: false });
+      return {
+        movements: outcome.movements,
+        rows: outcome.rows,
+        balances: outcome.balances,
+        archive: { planId: plan.id, on: outcome.archivedOn },
+      };
+    });
+  } catch (error) {
+    backTo(failureOf(error), planPage(planId));
+  }
+  revalidateAll();
+  backTo({ done: `withdrawn:${withdrawn}` }, planPage(planId));
 }
 
 // --- Deposits -------------------------------------------------------------------------
@@ -164,16 +309,21 @@ export async function createPlan(form: FormData): Promise<void> {
  */
 interface TypedRow {
   readonly plan: SavingsPlan;
+  readonly accountId: string;
   readonly pending: PendingRow;
   readonly amount: Money | null;
   readonly intoPositions: readonly PositionDeposit[];
 }
 
-function readRow(form: FormData, plan: SavingsPlan, state: BalanceState): TypedRow {
-  const own = positionsOf(state.positions.positions, plan.defaultAccountId);
+function readRow(form: FormData, plan: SavingsPlan, state: BalanceState, movements: readonly SavingsMovement[]): TypedRow {
+  // The fund picked on the row, when the plan has more than one; otherwise the last one used.
+  const picked = readText(form, `account:${plan.id}`);
+  const accountId = picked.length > 0 ? picked : depositAccountOf(plan, movements);
+  if (!plan.accountIds.includes(accountId)) throw new DepositRefusedError(`הקרן אינה אחת מהקרנות של ${plan.name}`);
+  const own = positionsOf(state.positions.positions, accountId);
   if (own.length === 0) {
     const amount = parseMoneyInput(readText(form, `amount:${plan.id}`), SAVINGS_CURRENCY);
-    return { plan, pending: { planId: plan.id, brokerage: false, amount, typed: [] }, amount, intoPositions: [] };
+    return { plan, accountId, pending: { planId: plan.id, brokerage: false, amount, typed: [] }, amount, intoPositions: [] };
   }
   const intoPositions: PositionDeposit[] = [];
   const typed: (Money | null)[] = [];
@@ -189,14 +339,14 @@ function readRow(form: FormData, plan: SavingsPlan, state: BalanceState): TypedR
       throw new DepositRefusedError("לקרן מחקה חדשה יש להקליד גם שם וגם סכום");
     }
     const position = buildMapPosition(crypto.randomUUID(), {
-      accountId: plan.defaultAccountId,
+      accountId,
       name: newName,
       securityId: readText(form, `new-security:${plan.id}`),
     });
     typed.push(newAmount);
     intoPositions.push({ position, amount: newAmount, isNew: true });
   }
-  return { plan, pending: { planId: plan.id, brokerage: true, amount: null, typed }, amount: null, intoPositions };
+  return { plan, accountId, pending: { planId: plan.id, brokerage: true, amount: null, typed }, amount: null, intoPositions };
 }
 
 /**
@@ -209,23 +359,31 @@ export async function confirmDeposits(form: FormData): Promise<void> {
   const which = readText(form, "confirm");
   let count = 0;
   try {
-    const [plans, accounts, sourceAccountId] = await Promise.all([loadSavingsPlans(), loadMapAccounts(), loadSourceAccountId()]);
+    const [plans, movements, accounts, sourceAccountId] = await Promise.all([
+      loadSavingsPlans(),
+      loadSavingsMovements(),
+      loadMapAccounts(),
+      loadSourceAccountId(),
+    ]);
     const source = accounts.find((account) => account.id === sourceAccountId);
     if (source === undefined) throw new DepositRefusedError('יש לבחור קודם את העו"ש');
-    const active = plans.filter(isActivePlan);
-    const chosen = which === "all" ? active : active.filter((plan) => plan.id === which);
-    if (chosen.length === 0) throw new DepositRefusedError("התוכנית אינה קיימת");
     const today = dateOf(new Date());
+    // "אשר הכל" confirms the plans still asking for money; one row's "אישור" any plan not withdrawn.
+    const chosen =
+      which === "all"
+        ? plans.filter((plan) => planStatus(plan, movements, today) === "active")
+        : plans.filter((plan) => plan.id === which && !isArchived(plan));
+    if (chosen.length === 0) throw new DepositRefusedError("התוכנית אינה קיימת");
 
     const outcomes = await writeDeposits((initial) => {
-      const typed = chosen.map((plan) => readRow(form, plan, initial));
+      const typed = chosen.map((plan) => readRow(form, plan, initial, movements));
       const ready = new Set(rowsToConfirm(typed.map((row) => row.pending)).map((row) => row.planId));
       if (which !== "all" && ready.size === 0) throw new DepositRefusedError("יש להקליד סכום להפקדה");
       const done: DepositOutcome[] = [];
       let state = initial;
       for (const row of typed) {
         if (!ready.has(row.plan.id)) continue;
-        const account = accounts.find((candidate) => candidate.id === row.plan.defaultAccountId);
+        const account = accounts.find((candidate) => candidate.id === row.accountId);
         if (account === undefined) throw new DepositRefusedError(`החשבון של ${row.plan.name} אינו קיים`);
         const outcome = deposit(
           { id: crypto.randomUUID(), plan: row.plan, account, source, on: today, amount: row.amount, intoPositions: row.intoPositions },
@@ -240,8 +398,7 @@ export async function confirmDeposits(form: FormData): Promise<void> {
   } catch (error) {
     backTo(failureOf(error));
   }
-  revalidatePath(PAGE);
-  revalidatePath("/where-is-the-money");
+  revalidateAll();
   backTo({ done: `deposited:${count}` });
 }
 
@@ -254,14 +411,13 @@ export async function undoDepositAction(movementId: string): Promise<void> {
   await requireHouseholdEmail();
   try {
     const today = dateOf(new Date());
-    const undone = await undoStoredDeposit(movementId, (recorded, state) =>
-      undoDeposit(recorded, state, today),
+    const undone = await undoStoredDeposit(movementId, (recorded, state, movements) =>
+      undoDeposit(recorded, state, today, movements),
     );
     if (undone === null) throw new DepositRefusedError("ההפקדה אינה קיימת");
   } catch (error) {
     backTo(failureOf(error));
   }
-  revalidatePath(PAGE);
-  revalidatePath("/where-is-the-money");
+  revalidateAll();
   backTo({ done: "undone" });
 }

@@ -54,8 +54,8 @@ A dashboard of where the household's money sits right now and how much is in eac
 every Account with its current balance, typed in by hand, and every dollar figure shown in
 shekels too. It answers "where is our money and how much of it", not "what are we worth".
 Updating it means changing a balance; there is no separate act of "taking" anything.
-The one exception to typing is a **Deposit** marked in החודש, which writes the same dated
-balances a hand update would (ADR 0008).
+The exceptions to typing are the movements marked on חסכונות — a **Deposit** and a
+**Withdrawal** — which write the same dated balances a hand update would (ADR 0008).
 Every line is a typed amount except two kinds, which arrive ready-made and are not computed
 on מיפוי. RSU is two lines supplied by the RSU page — Qualified Shares and
 Unqualified Shares, which differ in the tax a sale would pay — and the RSU page's vests
@@ -65,8 +65,9 @@ property — until a Valuation is stated, after which the line reads the latest 
 with its source beside it (ADR 0005), and the gap to Total Cost is the property's return.
 Opening the Project shows its Total Cost and Funding Legs; what the Legs brought beyond the
 Total Cost sits in the Company's bank account and is counted there, never twice.
-An Account's Positions are shown only when it is opened. Earmarks and side-by-side
-comparison are not part of מיפוי, and Value Basis appears only as a Valuation's source.
+An Account's Positions are shown only when it is opened, and so is a fund's **Earmark**
+bar — the same bar חסכונות shows under "לפי קרן". Side-by-side comparison is not part of
+מיפוי, and Value Basis appears only as a Valuation's source.
 Dollar figures read in shekels at Bank of Israel's שער יציג, fetched daily — the one figure
 on מיפוי nobody types. Every balance change is kept with its date, silently: the household never sees or
 manages the history, but it is what answers "are we on course" — net worth over time,
@@ -129,9 +130,9 @@ _Avoid_: asset type, allocation
 Money put into an Account from outside it, less money taken out, as opposed to growth
 inside it. A pension's or a קרן השתלמות's is a standing monthly amount, typed once and
 assumed until changed — it comes out of gross salary and never appears in the מאזן.
-Elsewhere a Contribution is noted beside the balance update it explains — by hand, or by a
-**Deposit**, which notes +X on the fund (or on each Position it bought) and −X on the עו"ש.
-It may be negative. Return is the balance change less Contributions.
+Elsewhere a Contribution is noted beside the balance update it explains — by hand, by a
+**Deposit**, which notes +X on the fund (or on each Position it bought) and −X on the עו"ש,
+or by a **Withdrawal**, which notes −X on each fund money left. It may be negative. Return is the balance change less Contributions.
 _Avoid_: inflow, funding (taken by Funding Leg); a Deposit is the act, the Contribution is
 what it notes
 
@@ -209,21 +210,40 @@ and nothing is wrong when they do.
 _Avoid_: holding, allocation, asset
 
 **Earmark** (ייעוד):
-A claim on money inside an Account — קרן חירום's 120,000₪ of the איילון fund. Answers "what
-is this money promised to". Unlike a Position, an Earmark can be *underfunded*, and that is
-a meaningful state. The snapshot-era Earmark, a fixed claim typed against an Account, was
-removed with the old לוח תכנון; the Earmark is being redefined as a Savings Plan's claim,
-derived from its Deposits (plans/savings-and-planned-projects.md, Phase 41).
+A Savings Plan's claim on money inside one fund — קרן חירום's 120,000₪ of the איילון fund.
+Answers "what is this money promised to". It is derived, never typed: the sum of the plan's
+movements in that fund — its Deposits, Withdrawals, assignments of פנוי, releases and
+opening figure. A plan spread over two funds holds one Earmark in each, and what it has
+saved is their sum. A fund reads as one bar split into its Earmarks plus **פנוי** or
+**חסר**. Unlike a Position, an Earmark can be *underfunded*, and that is a meaningful
+state. An Account updated through Positions is not split into Earmarks: it moves with the
+market. (A Planned Project's Earmark joins it in a later phase.)
 _Avoid_: goal, target, reserve, allocation
+
+**פנוי / חסר**:
+A fund's balance less its Earmarks. When positive it is **פנוי** — money no plan claims;
+interest and growth land here and are never spread across the Earmarks, so a plan's saved
+amount moves only with its own movements. One tap assigns פנוי to a plan. When negative it
+is **חסר** — the balance fell below what is earmarked, shown as such rather than hidden by
+a proportional split. Neither is stored.
+_Avoid_: surplus, free cash, unallocated, deficit
 
 ### Savings
 
 **Savings Plan** (תוכנית חיסכון):
 A monthly intention with a home: a name, a monthly amount, an optional target, an optional
-number of months, and the Account its money goes into — a car fund, the emergency fund,
-the monthly brokerage deposit. It starts in the month it is created. With a target it reads
-"90,000 / 120,000 · חודש 4 מתוך 6"; without one, "הופקדו 140,000 מאז 1.25". What it has
-saved is the sum of its own Deposits, never the fund's growth. In shekels only.
+number of months, and the Accounts its money goes into — one or more funds, or one
+brokerage Account — a car fund, the emergency fund, the monthly brokerage deposit. It
+starts in the month it is created; one without a target may name a month already past, and
+any plan may start from an opening figure, money deposited before Jubot, which counts
+toward it without moving a balance. With a target it reads "90,000 / 120,000 · חודש 4
+מתוך 6"; without one, "הופקדו 140,000 מאז 1.25". What it has saved is the sum of its
+Earmarks — its own movements, never a fund's growth. A plan with a period shows how far
+behind its monthly pace it is. It reads **הושלם** at its target or once its last month has
+passed, whichever is first, and leaves החודש; a plan whose period ended short of its target
+reads **הסתיים · 100,000 מתוך 120,000**, to be extended or withdrawn. A **Withdrawal**
+moves it to the archive. It is editable at any time without touching past movements. In
+shekels only.
 _Avoid_: goal, allocation, scenario; **Saving** (חיסכון) is `הכנסות − הוצאות` and appears
 beside it only as "נחסך לפי המאזן"
 
@@ -235,6 +255,16 @@ on מיפוי does not move. It is refused until the עו"ש has a balance dated
 writes no Entry, and it can be undone only in the month it was made. The עו"ש is
 configured once, not chosen per plan.
 _Avoid_: transfer, contribution (that is what a Deposit notes)
+
+**Withdrawal** (משיכה):
+Spending a Savings Plan's money, and ending the plan. Each fund is prefilled with the
+plan's Earmark there and can be lowered. The funds go down on מיפוי with a negative
+Contribution, so the household total falls by exactly what left and the returns do not
+read it as a loss. Whatever an Earmark has left is released to פנוי — a car that cost
+110,000 out of 120,000 leaves 10,000 visibly free — and the plan moves to the archive. No
+more than the plan's Earmark leaves a fund (פנוי is assigned first), and no fund goes below
+nought. A brokerage Account is released, never paid out of: selling is typed on מיפוי.
+_Avoid_: spend, payout, redemption
 
 ### Equity
 
@@ -259,7 +289,8 @@ _Avoid_: before, immature, unvested (unvested is a different thing entirely)
 - מיפוי shows the current balance of every **Account**
 - A personal **Account** has one **Account Holder**; a **Company**'s account and a **Project** have none
 - An **Annual Review** freezes one year's unrecomputable facts; its מאזן figures stay live
-- A **Savings Plan** deposits into one **Account**; each **Deposit** comes out of the one עו"ש
+- A **Savings Plan** deposits into one or more funds, or one brokerage **Account**; each **Deposit** comes out of the one עו"ש
+- A **Savings Plan** holds one **Earmark** per fund it has money in; a fund's balance is its **Earmarks** plus **פנוי**, or less **חסר**
 
 ## Example dialogue
 

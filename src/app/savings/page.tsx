@@ -1,4 +1,8 @@
+import type { Route } from "next";
+import Link from "next/link";
+
 import { AppHeader } from "@/components/app-header";
+import { EarmarkBar } from "@/components/earmark-bar";
 import { loadCategories } from "@/db/categories";
 import { DatabaseNotConfiguredError } from "@/db/client";
 import { loadLedger } from "@/db/ledger";
@@ -8,17 +12,18 @@ import { loadDeposits, loadSavingsMovements, loadSavingsPlans, loadSourceAccount
 import { loadHouseholdSettings } from "@/db/settings";
 import { loadBalanceUpdates, loadMapAccounts, loadMapPositions, loadPositionBalances } from "@/db/where-is-the-money";
 import { HOUSEHOLD_SCOPE, availableToMove } from "@/domain/ledger/ledger-analytics";
-import { type Money, format, isNegative, negate, toDecimalString } from "@/domain/money/money";
+import { format, isNegative, isZero, negate, toDecimalString } from "@/domain/money/money";
 import { type RecordedDeposit, canUndo, sourceAfter } from "@/domain/savings/deposit";
-import { type PlanCard, type SavingsPlan, isActivePlan, planCard } from "@/domain/savings/savings-plan";
+import { type EarmarkedFund, earmarkedFunds } from "@/domain/savings/earmarks";
+import { type PlanCard, type SavingsMovement, type SavingsPlan, isArchived, planCard } from "@/domain/savings/savings-plan";
 import { type MonthRow, type TheMonth, readTheMonth } from "@/domain/savings/the-month";
 import { type CalendarDate, dateOf, formatDate, monthContaining } from "@/domain/time/calendar-date";
-import { type CalendarMonth, formatMonth } from "@/domain/time/calendar-month";
+import { formatMonth, monthKey } from "@/domain/time/calendar-month";
 import type { MapAccount } from "@/domain/where-is-the-money/account";
 import { requireHouseholdEmail } from "@/session";
 
 import {
-  type SavingsErrorCode,
+  assignFreeAction,
   confirmDeposits,
   createPlan,
   setSourceAccount,
@@ -27,6 +32,18 @@ import {
 } from "./actions";
 import { BrokerageFields } from "./brokerage-row";
 import { planAccounts, sourceCandidates } from "./eligible";
+import {
+  Field,
+  Figure,
+  INPUT,
+  Notices,
+  PlanFigures,
+  PrimaryButton,
+  SecondaryButton,
+  SplitLine,
+  StatusTag,
+  shekels,
+} from "./parts";
 
 // Reads a live database on every request; nothing here is prerendered at build.
 export const dynamic = "force-dynamic";
@@ -37,7 +54,12 @@ type Loaded =
       person: Person;
       today: CalendarDate;
       month: TheMonth;
-      plans: readonly { plan: SavingsPlan; card: PlanCard; account: MapAccount | null }[];
+      movements: readonly SavingsMovement[];
+      plans: readonly { plan: SavingsPlan; card: PlanCard }[];
+      archived: readonly SavingsPlan[];
+      funds: readonly EarmarkedFund[];
+      accountNames: ReadonlyMap<string, string>;
+      planNames: ReadonlyMap<string, string>;
       sources: readonly MapAccount[];
       planAccounts: readonly MapAccount[];
     }
@@ -71,6 +93,7 @@ async function loadPage(email: string): Promise<Loaded> {
       today,
       plans,
       deposits,
+      movements,
       accounts,
       sourceAccountId,
       updates,
@@ -83,11 +106,12 @@ async function loadPage(email: string): Promise<Loaded> {
       person,
       today,
       month: reading,
-      plans: plans.filter(isActivePlan).map((plan) => ({
-        plan,
-        card: planCard(plan, movements, today),
-        account: accounts.find((account) => account.id === plan.defaultAccountId) ?? null,
-      })),
+      movements,
+      plans: plans.filter((plan) => !isArchived(plan)).map((plan) => ({ plan, card: planCard(plan, movements, today) })),
+      archived: plans.filter(isArchived),
+      funds: earmarkedFunds({ accounts, updates, positions: { positions, updates: positionUpdates }, plans, movements, today }),
+      accountNames: new Map(accounts.map((account) => [account.id, account.name])),
+      planNames: new Map(plans.map((plan) => [plan.id, plan.name])),
       sources: sourceCandidates(context),
       planAccounts: planAccounts(context),
     };
@@ -128,10 +152,12 @@ export default async function SavingsPage({
             {loaded.month.source === null ? (
               <ChooseSource accounts={loaded.sources} />
             ) : (
-              <MonthSection month={loaded.month} today={loaded.today} />
+              <MonthSection month={loaded.month} today={loaded.today} movements={loaded.movements} />
             )}
-            <PlansSection plans={loaded.plans} />
-            <NewPlan accounts={loaded.planAccounts} />
+            <PlansSection plans={loaded.plans} accountNames={loaded.accountNames} />
+            <FundsSection funds={loaded.funds} plans={loaded.plans.map(({ plan }) => plan)} planNames={loaded.planNames} />
+            <NewPlan accounts={loaded.planAccounts} today={loaded.today} />
+            <ArchiveSection plans={loaded.archived} />
           </>
         )}
       </main>
@@ -165,11 +191,19 @@ function ChooseSource({ accounts }: { accounts: readonly MapAccount[] }) {
 
 // --- החודש -------------------------------------------------------------------------
 
-function MonthSection({ month, today }: { month: TheMonth; today: CalendarDate }) {
+function MonthSection({
+  month,
+  today,
+  movements,
+}: {
+  month: TheMonth;
+  today: CalendarDate;
+  movements: readonly SavingsMovement[];
+}) {
   const source = month.source;
   if (source === null) return null;
   const ready = source.updatedThisMonth;
-  const pending = month.rows.filter((row) => row.deposits.length === 0);
+  const pending = month.rows.filter((row) => row.deposits.length === 0 && row.status === "active");
 
   return (
     <section className="rounded-card bg-surface shadow-card p-5 sm:p-6" aria-labelledby="month-heading">
@@ -248,7 +282,7 @@ function MonthSection({ month, today }: { month: TheMonth; today: CalendarDate }
               )}
               <fieldset disabled={!ready} className="space-y-2 disabled:opacity-60">
                 {month.rows.map((row) => (
-                  <DepositRow key={row.plan.id} row={row} today={today} ready={ready} />
+                  <DepositRow key={row.plan.id} row={row} today={today} ready={ready} movements={movements} />
                 ))}
               </fieldset>
               {pending.length > 1 && ready ? (
@@ -271,7 +305,17 @@ function MonthSection({ month, today }: { month: TheMonth; today: CalendarDate }
   );
 }
 
-function DepositRow({ row, today, ready }: { row: MonthRow; today: CalendarDate; ready: boolean }) {
+function DepositRow({
+  row,
+  today,
+  ready,
+  movements,
+}: {
+  row: MonthRow;
+  today: CalendarDate;
+  ready: boolean;
+  movements: readonly SavingsMovement[];
+}) {
   const confirmed = row.deposits.length > 0;
   return (
     <div className="rounded-md bg-surface p-3">
@@ -280,12 +324,29 @@ function DepositRow({ row, today, ready }: { row: MonthRow; today: CalendarDate;
           <span className="font-medium text-stone-900">
             <bdi>{row.plan.name}</bdi>
           </span>
-          <span className="mr-2 text-xs text-stone-500">
-            <bdi>{row.account?.name ?? "—"}</bdi>
-          </span>
+          {row.funds.length > 0 && !confirmed ? null : (
+            <span className="mr-2 text-xs text-stone-500">
+              <bdi>{row.account?.name ?? "—"}</bdi>
+            </span>
+          )}
+          {row.status === "completed" ? <span className="mr-2 text-xs font-medium text-emerald-700">הושלם</span> : null}
         </p>
         {confirmed ? null : row.brokerage ? null : (
           <div className="flex items-center gap-2">
+            {row.funds.length > 0 ? (
+              <select
+                name={`account:${row.plan.id}`}
+                defaultValue={row.account?.id}
+                aria-label={`הקרן של ${row.plan.name}`}
+                className="rounded-md border border-stone-300 px-1.5 py-1 text-xs"
+              >
+                {row.funds.map((fund) => (
+                  <option key={fund.id} value={fund.id}>
+                    {fund.name}
+                  </option>
+                ))}
+              </select>
+            ) : null}
             <input
               name={`amount:${row.plan.id}`}
               inputMode="decimal"
@@ -301,7 +362,7 @@ function DepositRow({ row, today, ready }: { row: MonthRow; today: CalendarDate;
       {confirmed ? (
         <ul className="mt-1 space-y-1">
           {row.deposits.map((deposit) => (
-            <ConfirmedDeposit key={deposit.movement.id} deposit={deposit} today={today} />
+            <ConfirmedDeposit key={deposit.movement.id} deposit={deposit} today={today} movements={movements} />
           ))}
         </ul>
       ) : row.brokerage ? (
@@ -326,7 +387,15 @@ function DepositRow({ row, today, ready }: { row: MonthRow; today: CalendarDate;
   );
 }
 
-function ConfirmedDeposit({ deposit, today }: { deposit: RecordedDeposit; today: CalendarDate }) {
+function ConfirmedDeposit({
+  deposit,
+  today,
+  movements,
+}: {
+  deposit: RecordedDeposit;
+  today: CalendarDate;
+  movements: readonly SavingsMovement[];
+}) {
   return (
     <li className="flex flex-wrap items-center justify-between gap-2 text-sm">
       <span className="tabular text-emerald-800">
@@ -335,7 +404,7 @@ function ConfirmedDeposit({ deposit, today }: { deposit: RecordedDeposit; today:
           עו״ש <bdi>{shekels(deposit.sourceBefore)}</bdi> ← <bdi>{shekels(sourceAfter(deposit))}</bdi>
         </span>
       </span>
-      {canUndo(deposit, today) ? (
+      {canUndo(deposit, today, movements) ? (
         <button
           type="submit"
           formAction={undoDepositAction.bind(null, deposit.movement.id)}
@@ -364,7 +433,17 @@ function RowButton({ planId }: { planId: string }) {
 
 // --- plans ---------------------------------------------------------------------------
 
-function PlansSection({ plans }: { plans: readonly { plan: SavingsPlan; card: PlanCard; account: MapAccount | null }[] }) {
+function planHref(plan: SavingsPlan): Route {
+  return `/savings/${plan.id}` as Route;
+}
+
+function PlansSection({
+  plans,
+  accountNames,
+}: {
+  plans: readonly { plan: SavingsPlan; card: PlanCard }[];
+  accountNames: ReadonlyMap<string, string>;
+}) {
   if (plans.length === 0) return null;
   return (
     <section aria-labelledby="plans-heading">
@@ -372,20 +451,29 @@ function PlansSection({ plans }: { plans: readonly { plan: SavingsPlan; card: Pl
         תוכניות
       </h2>
       <ul className="mt-3 grid gap-3 sm:grid-cols-2">
-        {plans.map(({ plan, card, account }) => (
-          <li key={plan.id} className="rounded-card bg-surface shadow-card p-4">
+        {plans.map(({ plan, card }) => (
+          <li key={plan.id} className="rounded-card bg-surface shadow-card p-4" data-plan={plan.id} data-status={card.status}>
             <div className="flex items-baseline justify-between gap-2">
-              <p className="font-medium text-stone-900">
-                <bdi>{plan.name}</bdi>
+              <p className="flex flex-wrap items-center gap-2 font-medium text-stone-900">
+                <Link href={planHref(plan)} className="hover:underline">
+                  <bdi>{plan.name}</bdi>
+                </Link>
+                <StatusTag card={card} />
               </p>
               <p className="tabular text-xs text-stone-500">
                 <bdi>{shekels(plan.monthly)}</bdi> לחודש
               </p>
             </div>
             <PlanFigures card={card} />
-            <p className="mt-2 text-xs text-stone-500">
-              <bdi>{account?.name ?? "—"}</bdi>
-            </p>
+            <SplitLine card={card} accountName={(id) => accountNames.get(id) ?? "—"} />
+            <div className="mt-2 flex justify-end gap-1">
+              <Link
+                href={`/savings/${plan.id}#withdraw` as Route}
+                className="rounded-md px-2 py-0.5 text-xs font-medium text-stone-600 hover:bg-stone-900/5 hover:text-stone-900"
+              >
+                משיכה
+              </Link>
+            </div>
           </li>
         ))}
       </ul>
@@ -393,57 +481,74 @@ function PlansSection({ plans }: { plans: readonly { plan: SavingsPlan; card: Pl
   );
 }
 
-function monthLabel(card: PlanCard): string {
-  return card.of === null ? `חודש ${card.month}` : `חודש ${card.month} מתוך ${card.of}`;
-}
+// --- לפי קרן ------------------------------------------------------------------------
 
-function shortMonth(month: CalendarMonth): string {
-  return `${month.month}.${String(month.year % 100).padStart(2, "0")}`;
-}
-
-function PlanFigures({ card }: { card: PlanCard }) {
-  if (card.kind === "target") {
-    return (
-      <div className="mt-2">
-        <p className="tabular text-sm text-stone-700">
-          <bdi className="text-lg font-semibold text-stone-900">{shekels(card.saved)}</bdi> /{" "}
-          <bdi>{shekels(card.target)}</bdi>
-          <span className="text-stone-500"> · {monthLabel(card)}</span>
-        </p>
-        <div className="mt-2 h-2 overflow-hidden rounded-full bg-stone-100" role="img" aria-label={`${Math.round(card.progress * 100)}%`}>
-          <div className="h-full rounded-full bg-emerald-600" style={{ width: `${card.progress * 100}%` }} />
-        </div>
-      </div>
-    );
-  }
+function FundsSection({
+  funds,
+  plans,
+  planNames,
+}: {
+  funds: readonly EarmarkedFund[];
+  plans: readonly SavingsPlan[];
+  planNames: ReadonlyMap<string, string>;
+}) {
+  if (funds.length === 0) return null;
   return (
-    <div className="mt-2">
-      <p className="tabular text-sm text-stone-700">
-        הופקדו <bdi className="text-lg font-semibold text-stone-900">{shekels(card.saved)}</bdi> מאז{" "}
-        <bdi>{shortMonth(card.since)}</bdi>
-        {card.of === null ? null : <span className="text-stone-500"> · {monthLabel(card)}</span>}
-      </p>
-      <Sparkline points={card.series.map((point) => point.total.minorUnits)} />
-    </div>
+    <section className="rounded-card bg-surface shadow-card p-5 sm:p-6" aria-labelledby="funds-heading">
+      <h2 id="funds-heading" className="text-[13px] font-medium text-stone-500">
+        לפי קרן
+      </h2>
+      <ul className="mt-3 space-y-4">
+        {funds.map(({ account, breakdown }) => {
+          const takers = plans.filter((plan) => plan.accountIds.includes(account.id));
+          return (
+            <li key={account.id} data-fund={account.id}>
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-sm font-medium text-stone-900">
+                  <bdi>{account.name}</bdi>
+                </p>
+                <bdi className="tabular text-sm font-semibold text-stone-900">{shekels(breakdown.balance)}</bdi>
+              </div>
+              <div className="mt-1.5">
+                <EarmarkBar breakdown={breakdown} names={planNames} label={account.name} />
+              </div>
+              {isZero(breakdown.free) || takers.length === 0 ? null : (
+                <form action={assignFreeAction.bind(null, account.id)} className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-stone-500">ייעוד הפנוי</span>
+                  <input
+                    name="amount"
+                    inputMode="decimal"
+                    defaultValue={toDecimalString(breakdown.free)}
+                    aria-label={`סכום לייעוד מ${account.name}`}
+                    className="tabular w-28 rounded-md border border-stone-300 px-2 py-1 text-left"
+                  />
+                  <span className="text-stone-500">ל</span>
+                  <select name="planId" aria-label="תוכנית" className="rounded-md border border-stone-300 px-1.5 py-1">
+                    {takers.map((plan) => (
+                      <option key={plan.id} value={plan.id}>
+                        {plan.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="submit"
+                    className="rounded-md border border-stone-300 bg-white px-2.5 py-1 font-medium text-stone-800 hover:bg-stone-50"
+                  >
+                    ייעוד
+                  </button>
+                </form>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
-/** The small cumulative line under a plan without a target. */
-function Sparkline({ points }: { points: readonly number[] }) {
-  if (points.length < 2) return null;
-  const width = 160;
-  const height = 28;
-  const max = Math.max(...points, 1);
-  const step = width / (points.length - 1);
-  const path = points.map((value, index) => `${index === 0 ? "M" : "L"}${(index * step).toFixed(1)},${(height - (value / max) * height).toFixed(1)}`).join(" ");
-  return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="mt-2 h-7 w-40" aria-hidden="true">
-      <path d={path} fill="none" stroke="currentColor" strokeWidth={1.5} className="text-emerald-600" />
-    </svg>
-  );
-}
+// --- a new plan, and the archive ------------------------------------------------------
 
-function NewPlan({ accounts }: { accounts: readonly MapAccount[] }) {
+function NewPlan({ accounts, today }: { accounts: readonly MapAccount[]; today: CalendarDate }) {
   return (
     <details className="rounded-card bg-surface shadow-card p-4">
       <summary className="cursor-pointer text-sm font-medium text-stone-700">+ תוכנית חדשה</summary>
@@ -464,13 +569,19 @@ function NewPlan({ accounts }: { accounts: readonly MapAccount[] }) {
             </select>
           </Field>
           <Field label="סכום חודשי">
-            <input name="monthly" required inputMode="decimal" className="tabular w-full rounded-md border border-stone-300 px-2 py-1.5 text-left text-sm" />
+            <input name="monthly" required inputMode="decimal" className={INPUT} />
           </Field>
           <Field label="יעד (רשות)">
-            <input name="target" inputMode="decimal" className="tabular w-full rounded-md border border-stone-300 px-2 py-1.5 text-left text-sm" />
+            <input name="target" inputMode="decimal" className={INPUT} />
           </Field>
           <Field label="מספר חודשים (רשות)">
-            <input name="months" inputMode="numeric" className="tabular w-full rounded-md border border-stone-300 px-2 py-1.5 text-left text-sm" />
+            <input name="months" inputMode="numeric" className={INPUT} />
+          </Field>
+          <Field label="כבר נחסך (רשות)">
+            <input name="opening" inputMode="decimal" className={INPUT} />
+          </Field>
+          <Field label="התחילה בחודש (בלי יעד בלבד)">
+            <input name="startMonth" type="month" max={monthKey(monthContaining(today))} className={INPUT} />
           </Field>
           <div className="flex items-end justify-end">
             <PrimaryButton>יצירה</PrimaryButton>
@@ -481,90 +592,21 @@ function NewPlan({ accounts }: { accounts: readonly MapAccount[] }) {
   );
 }
 
-// --- pieces ----------------------------------------------------------------------------
-
-function shekels(amount: Money): string {
-  return format(amount, { withMinorUnits: false });
-}
-
-function Figure({ label, children }: { label: string; children: React.ReactNode }) {
+function ArchiveSection({ plans }: { plans: readonly SavingsPlan[] }) {
+  if (plans.length === 0) return null;
   return (
-    <div>
-      <dt className="text-xs text-stone-500">{label}</dt>
-      <dd className="tabular mt-1 text-lg font-semibold text-stone-900">{children}</dd>
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block text-xs text-stone-500">
-      {label}
-      <div className="mt-1">{children}</div>
-    </label>
-  );
-}
-
-function PrimaryButton({ children }: { children: React.ReactNode }) {
-  return (
-    <button type="submit" className="rounded-lg bg-stone-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-stone-700">
-      {children}
-    </button>
-  );
-}
-
-function SecondaryButton({ children }: { children: React.ReactNode }) {
-  return (
-    <button
-      type="submit"
-      className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-800 hover:bg-stone-50"
-    >
-      {children}
-    </button>
-  );
-}
-
-const ERROR_MESSAGES: Record<SavingsErrorCode, string> = {
-  "bad-plan": "פרטי התוכנית אינם תקינים.",
-  "bad-amount": "הסכום אינו תקין.",
-  refused: "הפעולה נדחתה.",
-  failed: "הפעולה נכשלה.",
-};
-
-function Notices({ error, detail, done }: { error?: string; detail?: string; done?: string }) {
-  if (error !== undefined && error in ERROR_MESSAGES) {
-    return (
-      <div className="rounded-lg bg-red-50 p-4" role="alert">
-        <p className="font-medium text-red-900">{ERROR_MESSAGES[error as SavingsErrorCode]}</p>
-        {detail === undefined ? null : (
-          <p className="mt-1 text-sm text-red-800">
-            <bdi>{detail}</bdi>
-          </p>
-        )}
-      </div>
-    );
-  }
-  if (done === undefined) return null;
-  const [verb, rest = ""] = done.split(/:(.*)/s);
-  const message =
-    verb === "source"
-      ? 'העו"ש נשמר'
-      : verb === "source-balance"
-        ? 'יתרת העו"ש עודכנה'
-        : verb === "plan"
-          ? `נוצרה תוכנית: ${rest}`
-          : verb === "deposited"
-            ? rest === "1"
-              ? "ההפקדה נרשמה"
-              : `נרשמו ${rest} הפקדות`
-            : verb === "undone"
-              ? "ההפקדה בוטלה"
-              : "נשמר";
-  return (
-    <div className="rounded-lg bg-emerald-50 p-4" role="status">
-      <p className="font-medium text-emerald-900">
-        <bdi>{message}</bdi>
-      </p>
-    </div>
+    <details className="rounded-card bg-surface shadow-card p-4" data-archive="true">
+      <summary className="cursor-pointer text-sm font-medium text-stone-700">ארכיון · {plans.length}</summary>
+      <ul className="mt-3 divide-y divide-stone-900/5 text-sm">
+        {plans.map((plan) => (
+          <li key={plan.id} className="flex items-baseline justify-between gap-2 py-2">
+            <Link href={planHref(plan)} className="font-medium text-stone-800 hover:underline">
+              <bdi>{plan.name}</bdi>
+            </Link>
+            <span className="text-xs text-stone-500">{plan.archivedOn === null ? null : `נמשכה ${formatDate(plan.archivedOn)}`}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }

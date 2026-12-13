@@ -72,16 +72,19 @@ interface PlanRow extends Record<string, unknown> {
   start_month: string;
   archived_on: string | null;
   account_id: string | null;
+  account_ids: string[] | null;
 }
 
 /** Every plan, archived ones included, oldest first. */
-export async function loadSavingsPlans(): Promise<readonly SavingsPlan[]> {
-  const rows = await query<PlanRow>(
+export async function loadSavingsPlans(run: TransactionQuery = query): Promise<readonly SavingsPlan[]> {
+  const rows = await run<PlanRow>(
     `select p.id, p.name, p.monthly_minor::text as monthly_minor, p.currency,
             p.target_minor::text as target_minor, p.months,
             to_char(p.start_month, 'YYYY-MM-DD') as start_month,
             to_char(p.archived_on, 'YYYY-MM-DD') as archived_on,
-            a.account_id
+            a.account_id,
+            (select array_agg(o.account_id::text order by o.is_default desc, o.account_id)
+               from savings_plan_accounts o where o.plan_id = p.id) as account_ids
        from savings_plans p
        left join savings_plan_accounts a on a.plan_id = p.id and a.is_default
       order by p.created_on, p.name`,
@@ -98,13 +101,45 @@ export async function loadSavingsPlans(): Promise<readonly SavingsPlan[]> {
       months: row.months,
       startMonth: monthContaining(parseDateKey(row.start_month)),
       accountId: row.account_id,
+      accountIds: row.account_ids ?? [],
       archivedOn: row.archived_on === null ? null : parseDateKey(row.archived_on),
     });
   });
 }
 
-/** A plan and its Account arrive together or not at all. */
-export async function insertSavingsPlan(plan: SavingsPlan, createdOn: CalendarDate): Promise<void> {
+async function writePlanAccounts(run: TransactionQuery, plan: SavingsPlan): Promise<void> {
+  await run(`delete from savings_plan_accounts where plan_id = $1`, [plan.id]);
+  for (const accountId of plan.accountIds) {
+    await run(`insert into savings_plan_accounts (plan_id, account_id, is_default) values ($1, $2, $3)`, [
+      plan.id,
+      accountId,
+      accountId === plan.defaultAccountId,
+    ]);
+  }
+}
+
+async function insertMovement(run: TransactionQuery, movement: SavingsMovement): Promise<void> {
+  await run(
+    `insert into savings_movements (id, plan_id, kind, account_id, "on", amount_minor, currency)
+     values ($1, $2, $3, $4, $5::date, $6, $7)`,
+    [
+      movement.id,
+      movement.planId,
+      movement.kind,
+      movement.accountId,
+      dateKey(movement.on),
+      movement.amount.minorUnits,
+      movement.amount.currency,
+    ],
+  );
+}
+
+/** A plan, its Accounts and its opening figure arrive together or not at all. */
+export async function insertSavingsPlan(
+  plan: SavingsPlan,
+  createdOn: CalendarDate,
+  movements: readonly SavingsMovement[] = [],
+): Promise<void> {
   await withTransaction(async (run) => {
     await run(
       `insert into savings_plans (id, name, monthly_minor, currency, target_minor, months, start_month, created_on)
@@ -120,13 +155,32 @@ export async function insertSavingsPlan(plan: SavingsPlan, createdOn: CalendarDa
         dateKey(createdOn),
       ],
     );
-    for (const accountId of plan.accountIds) {
-      await run(`insert into savings_plan_accounts (plan_id, account_id, is_default) values ($1, $2, $3)`, [
-        plan.id,
-        accountId,
-        accountId === plan.defaultAccountId,
-      ]);
-    }
+    await writePlanAccounts(run, plan);
+    for (const movement of movements) await insertMovement(run, movement);
+  });
+}
+
+/**
+ * An edit: the plan's own fields and its Accounts. Its movements are never touched.
+ * The plan is read inside the transaction and handed to `decide` with the
+ * movements, so a fund that just received money cannot be dropped by a stale page.
+ */
+export async function updateSavingsPlan(
+  planId: string,
+  decide: (plan: SavingsPlan, movements: readonly SavingsMovement[]) => SavingsPlan,
+): Promise<SavingsPlan | null> {
+  return withTransaction(async (run) => {
+    const plan = (await loadSavingsPlans(run)).find((candidate) => candidate.id === planId);
+    if (plan === undefined) return null;
+    const edited = decide(plan, await loadSavingsMovements(run));
+    await run(
+      `update savings_plans
+          set name = $2, monthly_minor = $3, target_minor = $4, months = $5
+        where id = $1`,
+      [edited.id, edited.name, edited.monthly.minorUnits, edited.target?.minorUnits ?? null, edited.months],
+    );
+    await writePlanAccounts(run, edited);
+    return edited;
   });
 }
 
@@ -199,8 +253,8 @@ function toDeposit(row: MovementDbRow, touched: readonly MovementRowDbRow[]): Re
 }
 
 /** Every movement of every plan, oldest first. */
-export async function loadSavingsMovements(): Promise<readonly SavingsMovement[]> {
-  const rows = await query<MovementDbRow>(`select ${MOVEMENT_COLUMNS} from savings_movements order by "on", created_at`);
+export async function loadSavingsMovements(run: TransactionQuery = query): Promise<readonly SavingsMovement[]> {
+  const rows = await run<MovementDbRow>(`select ${MOVEMENT_COLUMNS} from savings_movements order by "on", created_at`);
   return rows.map(toMovement);
 }
 
@@ -339,12 +393,12 @@ async function handOver(run: TransactionQuery, movementId: string, holder: Holde
  */
 export async function undoStoredDeposit(
   movementId: string,
-  decide: (deposit: RecordedDeposit, state: BalanceState) => UndoOutcome,
+  decide: (deposit: RecordedDeposit, state: BalanceState, movements: readonly SavingsMovement[]) => UndoOutcome,
 ): Promise<RecordedDeposit | null> {
   return withTransaction(async (run) => {
     const [recorded] = await depositsWhere(run, "and id = $1", [movementId]);
     if (recorded === undefined) return null;
-    const outcome = decide(recorded, await loadBalanceState(run));
+    const outcome = decide(recorded, await loadBalanceState(run), await loadSavingsMovements(run));
 
     for (const update of outcome.balances) await writeBalance(run, update);
     for (const update of outcome.positionBalances) await writePositionBalance(run, update);
@@ -357,5 +411,56 @@ export async function undoStoredDeposit(
     for (const handed of outcome.handOvers) await handOver(run, outcome.movementId, handed.holder, handed.on);
     await run(`delete from savings_movements where id = $1`, [outcome.movementId]);
     return recorded;
+  });
+}
+
+// --- assignments of פנוי and Withdrawals ---------------------------------------------
+
+/** Everything one assignment or Withdrawal changes, as the domain decided it. */
+export interface PlanMovementWrite {
+  readonly movements: readonly SavingsMovement[];
+  /** What each movement did to a balance row: a Withdrawal's, never an assignment's. */
+  readonly rows: readonly { readonly movementId: string; readonly row: MovementRow }[];
+  readonly balances: readonly BalanceUpdate[];
+  /** A Withdrawal moves its plan to the archive. */
+  readonly archive: { readonly planId: string; readonly on: CalendarDate } | null;
+}
+
+/** What `decide` is handed: the plans, their movements and the balances, all read inside the transaction. */
+export interface PlanMovementState {
+  readonly plans: readonly SavingsPlan[];
+  readonly movements: readonly SavingsMovement[];
+  readonly balances: BalanceState;
+}
+
+/**
+ * Write an assignment of פנוי or a Withdrawal in one transaction. Everything the
+ * domain reads — פנוי, the Earmarks, the balances — is read inside it, so a double
+ * tap can never assign the same פנוי twice. A refusal rolls everything back.
+ */
+export async function writePlanMovements(decide: (state: PlanMovementState) => PlanMovementWrite): Promise<PlanMovementWrite> {
+  return withTransaction(async (run) => {
+    await run(`lock table savings_movements in share row exclusive mode`);
+    const write = decide({
+      plans: await loadSavingsPlans(run),
+      movements: await loadSavingsMovements(run),
+      balances: await loadBalanceState(run),
+    });
+    for (const update of write.balances) await writeBalance(run, update);
+    for (const movement of write.movements) await insertMovement(run, movement);
+    for (const { movementId, row } of write.rows) {
+      await run(
+        `insert into savings_movement_rows (movement_id, holder_kind, holder_id, "on", amount_minor, row_created)
+         values ($1, $2, $3, $4::date, $5, $6)`,
+        [movementId, row.holder.kind, row.holder.id, dateKey(row.on), row.amount.minorUnits, row.rowCreated],
+      );
+    }
+    if (write.archive !== null) {
+      await run(`update savings_plans set archived_on = $2::date where id = $1 and archived_on is null`, [
+        write.archive.planId,
+        dateKey(write.archive.on),
+      ]);
+    }
+    return write;
   });
 }

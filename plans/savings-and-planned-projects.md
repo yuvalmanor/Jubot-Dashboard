@@ -165,20 +165,24 @@ Savings complete: what each fund is made of, and how a plan ends.
 
 ### Acceptance criteria
 
-- [ ] For a fund, the breakdown shows each Earmark and פנוי, or חסר. Growth appears as
+- [x] For a fund, the breakdown shows each Earmark and פנוי, or חסר. Growth appears as
       פנוי. Assigning more than פנוי is refused. Covered by tests.
-- [ ] A plan's saved amount is the sum of its Earmarks across funds, and moves only with its
+- [x] A plan's saved amount is the sum of its Earmarks across funds, and moves only with its
       own movements. Covered by tests.
-- [ ] An opening figure counts toward the plan without moving any balance. Covered by tests.
-- [ ] Completion by target and by period, ended-short, and the pace shortfall after a
+- [x] An opening figure counts toward the plan without moving any balance. Covered by tests.
+- [x] Completion by target and by period, ended-short, and the pace shortfall after a
       skipped month are each correct. Edits leave past movements unchanged. Covered by
       tests.
-- [ ] A Withdrawal lowers the total by exactly what was withdrawn and reads as a negative
+- [x] A Withdrawal lowers the total by exactly what was withdrawn and reads as a negative
       Contribution, not a loss. Its remainder returns to פנוי. Covered by tests.
-- [ ] The Earmark bar on מיפוי matches the one on חסכונות.
-- [ ] CONTEXT.md has the new Earmark, פנוי / חסר and Withdrawal.
-- [ ] Verified in the browser: a car plan over two funds fills, completes and is withdrawn
+- [x] The Earmark bar on מיפוי matches the one on חסכונות.
+- [x] CONTEXT.md has the new Earmark, פנוי / חסר and Withdrawal.
+- [x] Verified in the browser: a car plan over two funds fills, completes and is withdrawn
       for less than its target. The remainder shows as פנוי.
+      _Local, 2026-12-13: in one day, since every movement is dated today — an opening figure
+      of 40,000 in איילון, a Deposit of 20,000 into מור, and פנוי assigned from both (30,000 and
+      10,000) filled 100,000 and read הושלם; a משיכה of 45,000 from each lowered מיפוי's total by
+      exactly 90,000 and left 5,000 פנוי in each fund, the same bars on מיפוי and חסכונות._
 
 ---
 

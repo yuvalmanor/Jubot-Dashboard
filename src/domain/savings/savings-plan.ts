@@ -4,7 +4,7 @@
  * Framework-free per ADR 0004.
  *
  * A plan is a name, a monthly amount, an optional target, an optional number of
- * months, and the Account its money goes into. A car fund, the emergency fund and
+ * months, and the Accounts its money goes into — one of them the default. A car fund, the emergency fund and
  * the monthly brokerage deposit are all plans; one without a target simply reads
  * as "deposited so far" instead of "X of Y".
  *
@@ -12,16 +12,29 @@
  *
  * - **A plan starts in the month it is created.** "Month 1" means something
  *   without asking anybody.
- * - **What a plan has saved is its movements, and nothing else.** Every Deposit is
- *   a signed, dated movement; the plan's saved amount is their sum, so a fund
- *   growing or falling never moves it.
+ * - **What a plan has saved is its movements, and nothing else.** Every Deposit,
+ *   Withdrawal, assignment of פנוי, release and opening figure is a signed, dated
+ *   movement in one Account; the plan's Earmark in an Account is their sum there,
+ *   and what it has saved is the sum of its Earmarks, so a fund growing or falling
+ *   never moves it.
  * - **Shekels only.** A Deposit moves money out of the עו"ש, so a plan and its
  *   Account are in the עו"ש's currency and no Deposit converts anything.
  */
 
-import { type Currency, type Money, add, isNegative, isZero, ratio, zero } from "@/domain/money/money";
-import { type CalendarDate, monthContaining } from "@/domain/time/calendar-date";
-import { type CalendarMonth, compareMonths, monthRange, monthsBetween } from "@/domain/time/calendar-month";
+import {
+  type Currency,
+  type Money,
+  add,
+  compare,
+  isNegative,
+  isZero,
+  multiply,
+  ratio,
+  subtract,
+  zero,
+} from "@/domain/money/money";
+import { type CalendarDate, compareDates, firstDayOf, monthContaining } from "@/domain/time/calendar-date";
+import { type CalendarMonth, addMonths, compareMonths, monthRange, monthsBetween } from "@/domain/time/calendar-month";
 
 /** The one currency a plan is kept in: the עו"ש's. */
 export const SAVINGS_CURRENCY: Currency = "ILS";
@@ -37,7 +50,7 @@ export interface SavingsPlan {
   readonly months: number | null;
   /** The month it was created in: month 1. */
   readonly startMonth: CalendarMonth;
-  /** The Accounts it deposits into. Phase 40 plans have exactly one. */
+  /** The Accounts it deposits into: one or more funds, or one brokerage Account. */
   readonly accountIds: readonly string[];
   /** The Account a Deposit goes into unless another is picked. */
   readonly defaultAccountId: string;
@@ -50,7 +63,10 @@ export interface SavingsPlanDefinition {
   readonly target?: Money | null;
   readonly months?: number | null;
   readonly startMonth: CalendarMonth;
+  /** The default Account. */
   readonly accountId: string;
+  /** Every Account the plan deposits into; the default is added when missing. */
+  readonly accountIds?: readonly string[];
   readonly archivedOn?: CalendarDate | null;
 }
 
@@ -88,6 +104,9 @@ export function buildSavingsPlan(id: string, definition: SavingsPlanDefinition):
     throw new InvalidSavingsPlanError(`The number of months is a whole number from 1 to ${PLAN_MONTHS_MAX}`);
   }
   if (definition.accountId.length === 0) throw new InvalidSavingsPlanError("A plan deposits into an Account");
+  const accountIds = [definition.accountId, ...(definition.accountIds ?? []).filter((id) => id !== definition.accountId)];
+  if (new Set(accountIds).size !== accountIds.length) throw new InvalidSavingsPlanError("An Account is named twice");
+  if (accountIds.some((id) => id.length === 0)) throw new InvalidSavingsPlanError("A plan deposits into an Account");
 
   return {
     id,
@@ -96,14 +115,14 @@ export function buildSavingsPlan(id: string, definition: SavingsPlanDefinition):
     target,
     months,
     startMonth: definition.startMonth,
-    accountIds: [definition.accountId],
+    accountIds,
     defaultAccountId: definition.accountId,
     archivedOn: definition.archivedOn ?? null,
   };
 }
 
-export function isActivePlan(plan: SavingsPlan): boolean {
-  return plan.archivedOn === null;
+export function isArchived(plan: SavingsPlan): boolean {
+  return plan.archivedOn !== null;
 }
 
 // --- movements -----------------------------------------------------------------------
@@ -136,14 +155,212 @@ function ownMovements(plan: SavingsPlan, movements: readonly SavingsMovement[]):
   return movements.filter((movement) => movement.planId === plan.id);
 }
 
-/** What the plan holds: the sum of its own movements. Growth in a fund is not in it. */
+function total(movements: readonly SavingsMovement[], currency: Currency): Money {
+  return movements.reduce((sum, movement) => add(sum, movement.amount), zero(currency));
+}
+
+/**
+ * What the plan holds: the sum of its own movements, which is the sum of its
+ * Earmarks across its Accounts. Growth in a fund is not in it.
+ */
 export function savedSoFar(plan: SavingsPlan, movements: readonly SavingsMovement[]): Money {
-  return ownMovements(plan, movements).reduce((total, movement) => add(total, movement.amount), zero(plan.monthly.currency));
+  return total(ownMovements(plan, movements), plan.monthly.currency);
+}
+
+/** One Account's part of what a plan holds. */
+export interface AccountShare {
+  readonly accountId: string;
+  readonly amount: Money;
+}
+
+/**
+ * Where the plan's money sits: its Earmark in each Account, in the order the
+ * Accounts were first used. An Account it holds nothing in is left out, and so is
+ * one an edit removed from the plan once its Earmark is gone.
+ */
+export function splitByAccount(plan: SavingsPlan, movements: readonly SavingsMovement[]): readonly AccountShare[] {
+  const shares = new Map<string, Money>();
+  for (const movement of ownMovements(plan, movements)) {
+    shares.set(movement.accountId, add(shares.get(movement.accountId) ?? zero(plan.monthly.currency), movement.amount));
+  }
+  return [...shares.entries()]
+    .filter(([, amount]) => !isZero(amount))
+    .map(([accountId, amount]) => ({ accountId, amount }));
+}
+
+/**
+ * The Account a Deposit goes into unless another is picked: the one the plan's last
+ * Deposit went into, while it is still one of the plan's, otherwise the default.
+ */
+export function depositAccountOf(plan: SavingsPlan, movements: readonly SavingsMovement[]): string {
+  const deposits = ownMovements(plan, movements).filter((movement) => movement.kind === "deposit");
+  let last: SavingsMovement | null = null;
+  for (const movement of deposits) {
+    if (last === null || compareDates(movement.on, last.on) >= 0) last = movement;
+  }
+  return last !== null && plan.accountIds.includes(last.accountId) ? last.accountId : plan.defaultAccountId;
 }
 
 /** Which month of the plan a date falls in: 1 in the month it was created. */
 export function monthNumber(plan: SavingsPlan, today: CalendarDate): number {
   return monthsBetween(plan.startMonth, monthContaining(today)) + 1;
+}
+
+/** The plan's last month, or null when it has no period. */
+export function lastMonthOf(plan: SavingsPlan): CalendarMonth | null {
+  return plan.months === null ? null : addMonths(plan.startMonth, plan.months - 1);
+}
+
+// --- lifecycle -------------------------------------------------------------------------
+
+/**
+ * - **active:** still asking for money in החודש.
+ * - **completed (הושלם):** its target is reached, or — for a plan without a target —
+ *   its last month has passed. Whichever comes first.
+ * - **ended_short (הסתיים):** its last month has passed short of its target.
+ * - **archived:** withdrawn; it is history.
+ *
+ * A plan is still active *in* its last month, so that month's Deposit can be made;
+ * its period has ended once the month after it begins.
+ */
+export type PlanStatus = "active" | "completed" | "ended_short" | "archived";
+
+function periodOver(plan: SavingsPlan, today: CalendarDate): boolean {
+  const last = lastMonthOf(plan);
+  return last !== null && compareMonths(monthContaining(today), last) > 0;
+}
+
+export function planStatus(plan: SavingsPlan, movements: readonly SavingsMovement[], today: CalendarDate): PlanStatus {
+  if (isArchived(plan)) return "archived";
+  const saved = savedSoFar(plan, movements);
+  if (plan.target !== null && compare(saved, plan.target) >= 0) return "completed";
+  if (periodOver(plan, today)) return plan.target === null ? "completed" : "ended_short";
+  return "active";
+}
+
+/**
+ * How far behind its monthly pace a plan with a period is, or null for a plan
+ * without one. The pace is the monthly amount for every month already over, and for
+ * this month too once something was put in it — so the 1st of a month never reads
+ * as behind, and a skipped month stays visible after the next one is paid. What
+ * counts is what the plan holds beyond its opening figure.
+ */
+export function paceShortfall(plan: SavingsPlan, movements: readonly SavingsMovement[], today: CalendarDate): Money | null {
+  if (plan.months === null) return null;
+  const month = monthContaining(today);
+  const own = ownMovements(plan, movements);
+  const paidThisMonth = own.some(
+    (movement) => movement.kind !== "opening" && compareMonths(monthContaining(movement.on), month) === 0,
+  );
+  const over = Math.max(0, monthNumber(plan, today) - 1);
+  const due = Math.min(plan.months, over + (paidThisMonth ? 1 : 0));
+  const expected = multiply(plan.monthly, due);
+  const held = total(
+    own.filter((movement) => movement.kind !== "opening"),
+    plan.monthly.currency,
+  );
+  const short = subtract(expected, held);
+  return isNegative(short) ? zero(plan.monthly.currency) : short;
+}
+
+// --- creating, editing, extending ----------------------------------------------------
+
+export interface NewPlan {
+  readonly plan: SavingsPlan;
+  /** The opening figure, when one was given: counted, never moving a balance. */
+  readonly movements: readonly SavingsMovement[];
+}
+
+/**
+ * A new plan, starting this month — or, for a plan without a target, in a month
+ * already past. An opening figure is money deposited before Jubot: it counts toward
+ * the plan from its first month and moves no balance. It sits in the plan's default
+ * Account; what already sits in another fund is assigned there from its פנוי.
+ */
+export function createSavingsPlan(
+  id: string,
+  definition: SavingsPlanDefinition,
+  today: CalendarDate,
+  opening: { readonly id: string; readonly amount: Money } | null = null,
+): NewPlan {
+  const plan = buildSavingsPlan(id, definition);
+  const thisMonth = monthContaining(today);
+  const start = compareMonths(plan.startMonth, thisMonth);
+  if (start > 0) throw new InvalidSavingsPlanError("תוכנית אינה מתחילה בחודש שעוד לא הגיע");
+  if (start < 0 && plan.target !== null) {
+    throw new InvalidSavingsPlanError("רק תוכנית בלי יעד יכולה להתחיל בחודש שכבר עבר");
+  }
+  if (opening === null || isZero(opening.amount)) return { plan, movements: [] };
+  positive(opening.amount, "The opening figure");
+  return {
+    plan,
+    movements: [
+      {
+        id: opening.id,
+        planId: plan.id,
+        kind: "opening",
+        accountId: plan.defaultAccountId,
+        on: firstDayOf(plan.startMonth),
+        amount: opening.amount,
+      },
+    ],
+  };
+}
+
+/** What may change on a plan: everything but when it started. */
+export interface PlanEdit {
+  readonly name: string;
+  readonly monthly: Money;
+  readonly target: Money | null;
+  readonly months: number | null;
+  readonly accountIds: readonly string[];
+  readonly defaultAccountId: string;
+}
+
+/**
+ * Edit a plan. Its movements are never touched: what it saved stays exactly as
+ * recorded. An Account the plan still holds money in cannot be removed from it — the
+ * money would be nobody's — so it is withdrawn or emptied first.
+ */
+export function editSavingsPlan(plan: SavingsPlan, edit: PlanEdit, movements: readonly SavingsMovement[]): SavingsPlan {
+  if (isArchived(plan)) throw new InvalidSavingsPlanError("תוכנית שנמשכה אינה נערכת");
+  if (!edit.accountIds.includes(edit.defaultAccountId)) {
+    throw new InvalidSavingsPlanError("קרן ברירת המחדל היא אחת מקרנות התוכנית");
+  }
+  const held = splitByAccount(plan, movements).filter((share) => !edit.accountIds.includes(share.accountId));
+  if (held.length > 0) {
+    throw new InvalidSavingsPlanError("קרן שהתוכנית מחזיקה בה כסף נשארת מקרנות התוכנית; מושכים או מעבירים את הכסף קודם");
+  }
+  return buildSavingsPlan(plan.id, {
+    name: edit.name,
+    monthly: edit.monthly,
+    target: edit.target,
+    months: edit.months,
+    startMonth: plan.startMonth,
+    accountId: edit.defaultAccountId,
+    accountIds: edit.accountIds,
+    archivedOn: null,
+  });
+}
+
+/**
+ * Extend a plan with a period by `extra` months from now: a plan whose period ended
+ * runs again from this month, one still running gets `extra` more months.
+ */
+export function extendSavingsPlan(plan: SavingsPlan, extra: number, today: CalendarDate): SavingsPlan {
+  if (plan.months === null) throw new InvalidSavingsPlanError("לתוכנית בלי מספר חודשים אין מה להאריך");
+  if (!Number.isInteger(extra) || extra < 1) throw new InvalidSavingsPlanError("מאריכים בחודש אחד לפחות");
+  const over = Math.max(plan.months, monthNumber(plan, today) - 1);
+  return buildSavingsPlan(plan.id, {
+    name: plan.name,
+    monthly: plan.monthly,
+    target: plan.target,
+    months: over + extra,
+    startMonth: plan.startMonth,
+    accountId: plan.defaultAccountId,
+    accountIds: plan.accountIds,
+    archivedOn: plan.archivedOn,
+  });
 }
 
 // --- the card -------------------------------------------------------------------------
@@ -154,38 +371,44 @@ export interface CumulativePoint {
   readonly total: Money;
 }
 
+interface CardCommon {
+  readonly saved: Money;
+  readonly month: number;
+  /** The plan's length, or null for a plan without a period, which reads "חודש 4" alone. */
+  readonly of: number | null;
+  readonly status: PlanStatus;
+  /** Behind its monthly pace by this much, while active; null when on pace or without a period. */
+  readonly behind: Money | null;
+  /** "50,000 מגדל · 40,000 הראל". */
+  readonly split: readonly AccountShare[];
+  /** What its Withdrawals took out: what a withdrawn plan's card reads. */
+  readonly withdrawn: Money;
+}
+
 /**
  * A plan's card, in one of its two forms.
  *
- * - **With a target:** "90,000 / 120,000 · חודש 4 מתוך 6" and a bar.
+ * - **With a target:** "90,000 / 120,000 · חודש 4 מתוך 6" and a bar; ended short,
+ *   "הסתיים · 100,000 מתוך 120,000".
  * - **Without one:** "הופקדו 140,000 מאז 1.25" and a small cumulative line.
- *
- * `month` and `of` are the plan's month and its length; `of` is null for a plan
- * without a period, which reads "חודש 4" alone.
  */
 export type PlanCard =
-  | {
+  | (CardCommon & {
       readonly kind: "target";
-      readonly saved: Money;
       readonly target: Money;
       /** saved ÷ target, capped at 1 for the bar. */
       readonly progress: number;
-      readonly month: number;
-      readonly of: number | null;
-    }
-  | {
+    })
+  | (CardCommon & {
       readonly kind: "open";
-      readonly saved: Money;
       readonly since: CalendarMonth;
       readonly series: readonly CumulativePoint[];
-      readonly month: number;
-      readonly of: number | null;
-    };
+    });
 
 /**
  * The cumulative saved amount at the end of each month from the plan's first month
- * to the month of `today`. A movement dated before the plan's first month — an
- * opening figure — is inside the first point.
+ * to the month of `today`. A movement dated before the plan's first month is inside
+ * the first point.
  */
 export function cumulativeSeries(
   plan: SavingsPlan,
@@ -197,25 +420,36 @@ export function cumulativeSeries(
   if (compareMonths(last, plan.startMonth) < 0) return [];
   return monthRange(plan.startMonth, last).map((month) => ({
     month,
-    total: own
-      .filter((movement) => compareMonths(monthContaining(movement.on), month) <= 0)
-      .reduce((total, movement) => add(total, movement.amount), zero(plan.monthly.currency)),
+    total: total(
+      own.filter((movement) => compareMonths(monthContaining(movement.on), month) <= 0),
+      plan.monthly.currency,
+    ),
   }));
 }
 
 export function planCard(plan: SavingsPlan, movements: readonly SavingsMovement[], today: CalendarDate): PlanCard {
   const saved = savedSoFar(plan, movements);
-  const month = monthNumber(plan, today);
+  const status = planStatus(plan, movements, today);
+  const shortfall = status === "active" ? paceShortfall(plan, movements, today) : null;
+  const common: CardCommon = {
+    saved,
+    month: monthNumber(plan, today),
+    of: plan.months,
+    status,
+    behind: shortfall === null || isZero(shortfall) ? null : shortfall,
+    split: splitByAccount(plan, movements),
+    // Subtracted from nought rather than negated, so nothing withdrawn reads 0, not −0.
+    withdrawn: subtract(
+      zero(plan.monthly.currency),
+      total(
+        ownMovements(plan, movements).filter((movement) => movement.kind === "withdrawal"),
+        plan.monthly.currency,
+      ),
+    ),
+  };
   if (plan.target !== null) {
     const share = ratio(saved, plan.target) ?? 0;
-    return {
-      kind: "target",
-      saved,
-      target: plan.target,
-      progress: Math.max(0, Math.min(1, share)),
-      month,
-      of: plan.months,
-    };
+    return { ...common, kind: "target", target: plan.target, progress: Math.max(0, Math.min(1, share)) };
   }
-  return { kind: "open", saved, since: plan.startMonth, series: cumulativeSeries(plan, movements, today), month, of: plan.months };
+  return { ...common, kind: "open", since: plan.startMonth, series: cumulativeSeries(plan, movements, today) };
 }

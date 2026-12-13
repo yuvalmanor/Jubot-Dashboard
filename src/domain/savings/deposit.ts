@@ -111,13 +111,14 @@ export interface DepositOutcome {
 
 // --- reading the rows -------------------------------------------------------------
 
-interface Row {
+/** A holder's row for one day, as the Deposit and the Withdrawal read it. */
+export interface Row {
   readonly on: CalendarDate;
   readonly amount: Money;
   readonly contribution: Money | null;
 }
 
-function accountRows(state: BalanceState, accountId: string): Row[] {
+export function accountRows(state: BalanceState, accountId: string): Row[] {
   return state.updates.filter((update) => update.accountId === accountId);
 }
 
@@ -160,7 +161,8 @@ export function sourceUpdatedThisMonth(source: MapAccount, updates: readonly Bal
 
 // --- the Deposit ------------------------------------------------------------------
 
-interface Written {
+/** What adding to a holder's day wrote. */
+export interface Written {
   readonly row: Row;
   readonly created: boolean;
   readonly before: Money;
@@ -171,7 +173,7 @@ interface Written {
  * to the latest balance before it in a new row. `startsEmpty` is for a Position
  * created by this very Deposit, whose balance before it is truly nothing.
  */
-function addToDay(rows: readonly Row[], on: CalendarDate, amount: Money, what: string, startsEmpty = false): Written {
+export function addToDay(rows: readonly Row[], on: CalendarDate, amount: Money, what: string, startsEmpty = false): Written {
   const today = rowOn(rows, on);
   if (today !== null) {
     return {
@@ -332,14 +334,34 @@ export interface UndoOutcome {
   readonly handOvers: readonly { readonly holder: Holder; readonly on: CalendarDate }[];
 }
 
-/** Whether a Deposit may still be undone: only in the month it was made. */
-export function canUndo(deposit: RecordedDeposit, today: CalendarDate): boolean {
-  return monthsEqual(monthContaining(deposit.movement.on), monthContaining(today));
+/** Whether the plan's money was already withdrawn: its Earmarks were emptied. */
+function withdrawn(deposit: RecordedDeposit, movements: readonly SavingsMovement[]): boolean {
+  return movements.some(
+    (movement) =>
+      movement.planId === deposit.movement.planId && (movement.kind === "withdrawal" || movement.kind === "release"),
+  );
 }
 
-export function undoDeposit(recorded: RecordedDeposit, state: BalanceState, today: CalendarDate): UndoOutcome {
-  if (!canUndo(recorded, today)) {
+/**
+ * Whether a Deposit may still be undone: only in the month it was made, and only
+ * while its plan was not withdrawn — undoing it then would leave the plan holding
+ * less than nothing. `movements` are the plan's movements, or every plan's.
+ */
+export function canUndo(deposit: RecordedDeposit, today: CalendarDate, movements: readonly SavingsMovement[] = []): boolean {
+  return monthsEqual(monthContaining(deposit.movement.on), monthContaining(today)) && !withdrawn(deposit, movements);
+}
+
+export function undoDeposit(
+  recorded: RecordedDeposit,
+  state: BalanceState,
+  today: CalendarDate,
+  movements: readonly SavingsMovement[] = [],
+): UndoOutcome {
+  if (!monthsEqual(monthContaining(recorded.movement.on), monthContaining(today))) {
     throw new DepositRefusedError("הפקדה מחודש קודם אינה מבוטלת; מתקנים אותה ידנית במיפוי");
+  }
+  if (withdrawn(recorded, movements)) {
+    throw new DepositRefusedError("הכסף של התוכנית כבר נמשך; ההפקדה אינה מבוטלת");
   }
 
   const balances: BalanceUpdate[] = [];
