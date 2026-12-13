@@ -269,15 +269,30 @@ The plan becomes a Project.
 
 ### Acceptance criteria
 
-- [ ] A partial create (one source not ready) produces exactly the confirmed legs. The
+- [x] A partial create (one source not ready) produces exactly the confirmed legs. The
       remaining source stays linked. Covered by tests.
-- [ ] Funds and RSU lines go down by what was confirmed, and the Project arrives at its
+      _`create-project.test.ts`: a running plan is not ready, the create holds only the
+      confirmed legs, and the plan comes back in `linkedPlanIds`._
+- [x] Funds and RSU lines go down by what was confirmed, and the Project arrives at its
       Total Cost. The total moves only by rate and RSU tax, and up by a loan leg. Covered by
       tests.
-- [ ] RSU shares come only from the chosen line's lots. Each lot's part becomes its own sale
+      _Tests restate the household total before and after; it moves by the RSU tax and the
+      loan and other legs, nothing else. An "other" leg is new money too, like a loan._
+- [x] RSU shares come only from the chosen line's lots. Each lot's part becomes its own sale
       and passes the lot's own check. Covered by tests.
-- [ ] A later linked Withdrawal adds a leg and raises Total Cost by the same amount, leaving
+      _The selector targets the source's net (amount less the line's tax), since it measures
+      net proceeds; the leg is the sale's actual net. An edited count takes the proposal's
+      lots first, then the line's other lots oldest first._
+- [x] A later linked Withdrawal adds a leg and raises Total Cost by the same amount, leaving
       the total unchanged but for rate. Covered by tests.
-- [ ] The created Project reads on its page and on מיפוי like CGM 1 and CGM 2.
-- [ ] Verified in the browser: CGM 3 is created with its savings source still running, and
+- [x] The created Project reads on its page and on מיפוי like CGM 1 and CGM 2.
+- [x] Verified in the browser: CGM 3 is created with its savings source still running, and
       the source's later withdrawal arrives as a second leg.
+      _Local, 2026-12-13, at 3.326, from Phase 42's CGM 3: the running plan's row was
+      disabled ("ממשיכה לחסוך"); the fund, RSU (price 220 → 275 shares, net $30,101), loan
+      and other rows were confirmed. CGM 3 opened with 4 legs at $112,972.81; מיפוי read
+      איילון 294,000 → 109,000, עברו שנתיים 700 → 425 shares, three sales on the RSU page
+      (49 + 71 + 155), CGM 3 at Total Cost beside CGM 1 and CGM 2, and the total moved
+      3,488,557 → 3,478,082 ₪ — the loan and the $5,000 gift up, the RSU tax down. The
+      plan's משיכה of 10,000 ₪ then arrived as the leg "חיסכון · CGM 3" (+$3,006.61), Total
+      Cost $115,979.42, and מיפוי's total stayed 3,478,082 ₪._

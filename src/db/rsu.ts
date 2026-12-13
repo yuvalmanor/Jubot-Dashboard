@@ -17,7 +17,7 @@ import {
 } from "@/domain/rsu/rsu-position";
 import { dateKey, parseDateKey } from "@/domain/time/calendar-date";
 
-import { query } from "./client";
+import { type TransactionQuery, query } from "./client";
 
 /**
  * Reading and writing RSU Grants, their Vests and the Sales against each lot. The
@@ -130,8 +130,8 @@ const GRANT_COLUMNS = `id, person_id, reference, to_char(granted_on, 'YYYY-MM-DD
                        total_shares, grant_price_ten_thousandths, grant_price_currency,
                        grant_price_source, grant_price_window, grant_price_samples`;
 
-export async function loadGrants(): Promise<readonly Grant[]> {
-  const rows = await query<GrantRow>(`select ${GRANT_COLUMNS} from rsu_grants`);
+export async function loadGrants(run: TransactionQuery = query): Promise<readonly Grant[]> {
+  const rows = await run<GrantRow>(`select ${GRANT_COLUMNS} from rsu_grants`);
   return rows.map(toGrant);
 }
 
@@ -221,8 +221,8 @@ function toVest(row: VestRow, grants: readonly Grant[]): Vest {
  * it came out of, because whether its date is possible is a question about the
  * grant's own date.
  */
-export async function loadVests(grants: readonly Grant[]): Promise<readonly Vest[]> {
-  const rows = await query<VestRow>(
+export async function loadVests(grants: readonly Grant[], run: TransactionQuery = query): Promise<readonly Vest[]> {
+  const rows = await run<VestRow>(
     `select id, grant_id, to_char(vested_on, 'YYYY-MM-DD') as vested_on, shares,
             price_ten_thousandths, price_currency
        from rsu_vests`,
@@ -275,8 +275,8 @@ function toSale(row: SaleRow, vests: readonly Vest[]): Sale {
   );
 }
 
-export async function loadSales(vests: readonly Vest[]): Promise<readonly Sale[]> {
-  const rows = await query<SaleRow>(
+export async function loadSales(vests: readonly Vest[], run: TransactionQuery = query): Promise<readonly Sale[]> {
+  const rows = await run<SaleRow>(
     `select id, vest_id, to_char(sold_on, 'YYYY-MM-DD') as sold_on, shares,
             price_ten_thousandths, price_currency
        from rsu_sales`,
@@ -284,9 +284,14 @@ export async function loadSales(vests: readonly Vest[]): Promise<readonly Sale[]
   return rows.map((row) => toSale(row, vests));
 }
 
-export async function insertSale(id: string, definition: SaleDefinition, vest: Vest): Promise<Sale> {
+export async function insertSale(
+  id: string,
+  definition: SaleDefinition,
+  vest: Vest,
+  run: TransactionQuery = query,
+): Promise<Sale> {
   const sale = buildSale(id, definition, vest);
-  await query(
+  await run(
     `insert into rsu_sales (id, vest_id, sold_on, shares, price_ten_thousandths, price_currency)
      values ($1, $2, $3::date, $4, $5, $6)`,
     [
@@ -319,9 +324,9 @@ export interface RsuRecords {
  * because each layer validates against the one above it — a vest against its
  * grant's date, a sale against its vest's.
  */
-export async function loadRsuRecords(): Promise<RsuRecords> {
-  const grants = await loadGrants();
-  const vests = await loadVests(grants);
-  const sales = await loadSales(vests);
+export async function loadRsuRecords(run: TransactionQuery = query): Promise<RsuRecords> {
+  const grants = await loadGrants(run);
+  const vests = await loadVests(grants, run);
+  const sales = await loadSales(vests, run);
   return { grants, vests, sales };
 }

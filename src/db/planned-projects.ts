@@ -1,4 +1,5 @@
 import { isCurrency, money } from "@/domain/money/money";
+import type { CreatedProject } from "@/domain/projects/create-project";
 import {
   type FundingSource,
   type PlannedProject,
@@ -12,8 +13,25 @@ import { SAVINGS_CURRENCY, type SavingsPlan } from "@/domain/savings/savings-pla
 import { type CalendarDate, dateKey } from "@/domain/time/calendar-date";
 
 import { type TransactionQuery, query, withTransaction } from "./client";
-import { type PlanMovementState, insertSavingsPlanIn, loadSavingsMovements, loadSavingsPlans, writeSavingsPlanEdit } from "./savings";
-import { loadBalanceUpdates, loadMapPositions, loadPositionBalances } from "./where-is-the-money";
+import { insertFundingLeg, insertProject, loadProjects } from "./projects";
+import { type RsuRecords, insertSale, loadRsuRecords } from "./rsu";
+import {
+  type PlanMovementState,
+  insertMovement,
+  insertMovementRow,
+  insertSavingsPlanIn,
+  loadSavingsMovements,
+  loadSavingsPlans,
+  writeBalance,
+  writeSavingsPlanEdit,
+} from "./savings";
+import {
+  loadBalanceUpdates,
+  loadMapAccounts,
+  loadMapPositions,
+  loadPositionBalances,
+  saveProjectTotalCost,
+} from "./where-is-the-money";
 
 /**
  * Reading and writing פרויקטים בתכנון: Planned Projects and their Funding Sources.
@@ -153,7 +171,7 @@ async function insertSource(run: TransactionQuery, source: FundingSource, curren
 }
 
 /** What a source write is handed, read inside its transaction. */
-export interface SourceState extends PlanMovementState {
+export interface SourceState extends Omit<PlanMovementState, "projects" | "totalCosts"> {
   readonly projects: readonly PlannedProject[];
   readonly sources: readonly FundingSource[];
 }
@@ -238,5 +256,66 @@ export async function writeRelease(
       await run(`delete from planned_projects where id = $1 and project_id is null`, [deleteProject]);
     }
     return release;
+  });
+}
+
+// --- צור פרויקט ---------------------------------------------------------------------------
+
+/** What צור פרויקט is decided over, all read inside its transaction. */
+export interface CreateState extends SourceState {
+  readonly accounts: Awaited<ReturnType<typeof loadMapAccounts>>;
+  readonly projectNames: readonly string[];
+  readonly rsu: RsuRecords;
+}
+
+/**
+ * Write a Planned Project's צור פרויקט in one transaction: the Project and its Total
+ * Cost, its Funding Legs, the funds' rows on מיפוי, a confirmed plan's Withdrawal,
+ * the RSU sales, and the links — every plan the Planned Project had now points at
+ * the Project, and the Planned Project records the Project it became, which takes it
+ * out of "בתכנון" and its fund Earmarks off the bars. Everything is read under the
+ * locks a source write, a Withdrawal and an RSU sale take, so a double tap creates
+ * nothing twice: the second finds no Planned Project left to create.
+ */
+export async function writeCreatedProject(decide: (state: CreateState) => CreatedProject): Promise<CreatedProject> {
+  return withTransaction(async (run) => {
+    const sources = await sourceState(run);
+    await run(`lock table rsu_sales in share row exclusive mode`);
+    await run(`lock table projects in share row exclusive mode`);
+    const rsu = await loadRsuRecords(run);
+    const created = decide({
+      ...sources,
+      accounts: await loadMapAccounts(run),
+      projectNames: (await loadProjects(run)).map((project) => project.name),
+      rsu,
+    });
+    const open = await run<{ id: string }>(
+      `select id from planned_projects where id = $1 and project_id is null for update`,
+      [created.plannedProjectId],
+    );
+    if (open.length === 0) throw new Error("הפרויקט כבר נוצר");
+
+    await insertProject(created.project.id, created.project, run);
+    await saveProjectTotalCost(created.project.id, created.totalCost, run);
+    for (const leg of created.legs) await insertFundingLeg(leg.id, leg, created.project, run);
+    for (const update of created.balances) await writeBalance(run, update);
+    for (const movement of created.movements) await insertMovement(run, movement);
+    for (const { movementId, row } of created.movementRows) await insertMovementRow(run, movementId, row);
+    for (const archived of created.archived) {
+      await run(`update savings_plans set archived_on = $2::date where id = $1 and archived_on is null`, [
+        archived.planId,
+        dateKey(archived.on),
+      ]);
+    }
+    for (const sale of created.sales) {
+      const vest = rsu.vests.find((candidate) => candidate.id === sale.vestId);
+      if (vest === undefined) throw new Error(`No vest ${sale.vestId}`);
+      await insertSale(sale.id, sale, vest, run);
+    }
+    if (created.linkedPlanIds.length > 0) {
+      await run(`update savings_plans set project_id = $2 where id = any($1::uuid[])`, [created.linkedPlanIds, created.project.id]);
+    }
+    await run(`update planned_projects set project_id = $2 where id = $1`, [created.plannedProjectId, created.project.id]);
+    return created;
   });
 }

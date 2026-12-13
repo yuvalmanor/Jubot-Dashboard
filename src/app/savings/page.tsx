@@ -34,6 +34,8 @@ import type { MapAccount } from "@/domain/where-is-the-money/account";
 import { positionsOf } from "@/domain/where-is-the-money/position";
 import { requireHouseholdEmail } from "@/session";
 
+import { loadPlanningRate } from "../projects/planned/load";
+
 import {
   assignFreeAction,
   confirmDeposits,
@@ -97,6 +99,7 @@ async function loadPage(email: string): Promise<Loaded> {
       categories,
       plannedProjects,
       fundingSources,
+      rate,
     ] = await Promise.all([
         loadMapAccounts(),
         loadBalanceUpdates(),
@@ -112,6 +115,7 @@ async function loadPage(email: string): Promise<Loaded> {
         loadCategories(),
         loadPlannedProjects(),
         loadFundingSources(),
+        loadPlanningRate(),
       ]);
 
     const context = { accounts, positions, projects, rsuAccountId: settings.rsuAccountId, sourceAccountId };
@@ -139,8 +143,18 @@ async function loadPage(email: string): Promise<Loaded> {
       // A plan's own funds stay choosable in its edit even if no longer offered for a new plan.
       const own = plan.accountIds.flatMap((id) => accounts.filter((account) => account.id === id)).map(fundOption);
       const funds = [...own, ...offered.filter((option) => !plan.accountIds.includes(option.id))];
-      const project = plannedProjects.find((candidate) => candidate.id === plan.plannedProjectId) ?? null;
-      return { plan, card, view: planView(plan, card, movements, accountName, project), funds };
+      // A plan linked to a Project pays into it; one still saving for a Planned Project does not.
+      const made = plan.projectId === null ? null : (projects.find((candidate) => candidate.id === plan.projectId) ?? null);
+      const planned = plannedProjects.find((candidate) => candidate.id === plan.plannedProjectId) ?? null;
+      const link =
+        made !== null
+          ? { id: made.id, name: made.name, href: `/projects/${made.id}` }
+          : planned !== null
+            ? { id: planned.id, name: planned.name, href: `/projects/planned/${planned.id}` }
+            : null;
+      const paysInto =
+        made === null ? null : { name: made.name, currency: made.currency === "USD" ? ("USD" as const) : ("ILS" as const), rate: rate === null ? "" : String(rate.rate.rate) };
+      return { plan, card, view: planView(plan, card, movements, accountName, link, paysInto), funds };
     };
 
     return {
@@ -512,12 +526,14 @@ function planView(
   card: PlanCard,
   movements: readonly SavingsMovement[],
   accountName: (id: string) => string,
-  project: { readonly id: string; readonly name: string } | null,
+  project: PlanView["project"],
+  paysInto: PlanView["paysInto"],
 ): PlanView {
   return {
     id: plan.id,
     name: plan.name,
-    project: project === null ? null : { id: project.id, name: project.name },
+    project,
+    paysInto,
     monthly: plan.monthly === null ? "" : plain(plan.monthly),
     target: plan.target === null ? "" : plain(plan.target),
     months: plan.months === null ? "" : String(plan.months),
@@ -595,11 +611,11 @@ function PlansSection({
   );
 }
 
-/** "פרויקט": the plan saves for a Planned Project, and its money leaves only through it. */
-function ProjectTag({ project }: { project: { readonly id: string; readonly name: string } }) {
+/** "פרויקט": the plan saves for a project, and its money leaves only through it. */
+function ProjectTag({ project }: { project: NonNullable<PlanView["project"]> }) {
   return (
     <Link
-      href={`/projects/planned/${project.id}` as Route}
+      href={project.href as Route}
       title={`חוסכת ל${project.name}`}
       data-project-tag={project.id}
       className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-800 ring-1 ring-sky-700/15 hover:bg-sky-100"

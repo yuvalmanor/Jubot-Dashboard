@@ -124,17 +124,21 @@ function toProject(row: ProjectRow): Project {
   });
 }
 
-export async function loadProjects(): Promise<readonly Project[]> {
-  const rows = await query<ProjectRow>(
+export async function loadProjects(run: TransactionQuery = query): Promise<readonly Project[]> {
+  const rows = await run<ProjectRow>(
     `select id, name, currency, account_id, to_char(started_on, 'YYYY-MM-DD') as started_on
        from projects`,
   );
   return rows.map(toProject);
 }
 
-export async function insertProject(id: string, definition: ProjectDefinition): Promise<Project> {
+export async function insertProject(
+  id: string,
+  definition: ProjectDefinition,
+  run: TransactionQuery = query,
+): Promise<Project> {
   const project = buildProject(id, definition);
-  await query(
+  await run(
     `insert into projects (id, name, currency, account_id, started_on)
      values ($1, $2, $3, $4, $5::date)`,
     [project.id, project.name, project.currency, project.accountId, dateKey(project.startedOn)],

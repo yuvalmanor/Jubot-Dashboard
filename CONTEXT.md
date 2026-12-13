@@ -181,6 +181,21 @@ a plan never inflates what the household owns. Its only trace elsewhere is the E
 fund-withdrawal source puts on a fund's bar, which moves no figure.
 _Avoid_: scenario, deal, pipeline, draft project
 
+**צור פרויקט** (Create Project):
+A Planned Project becoming a Project, on one confirmation screen with a row per Funding
+Source. A ready row is confirmed with its actual amount and, where its currency is not the
+Project's, the rate it was converted at. A fund or a finished Savings Plan goes down on מיפוי
+with a negative Contribution, its Earmark goes, and it becomes a "converted shekels" leg. An
+RSU source sells, lot by lot on the RSU page, the shares the lot selector proposes out of its
+line's lots for what the source was planned to bring after tax (the count can be changed),
+and becomes a "dollars from the start" leg of what the sale netted. A loan and another source
+become legs as they are. The Project's Total Cost starts as the sum of the legs and can be
+typed instead; on מיפוי the household total then moves only by the rate and the RSU tax, and
+up by a loan. A Savings Plan still saving stays linked to the Project; a fund-withdrawal
+source not confirmed returns its Earmark to פנוי; anything else not confirmed stays on the
+Planned Project as its record, which nothing reads further.
+_Avoid_: execute, convert, launch
+
 **Funding Source** (מקור מימון):
 The future-tense Funding Leg: a kind, an amount in its own currency, and what the kind
 names — no rate, since nothing has been converted yet. Five kinds:
@@ -278,6 +293,9 @@ stay, so its money stays where it is, no longer any plan's. In shekels only. A p
 by a Planned Project's Funding Source is linked to it and tagged **פרויקט**: it is in
 החודש like any other, but has no Withdrawal of its own — its money is spent through the
 Project. Deleting the Planned Project makes it an ordinary plan that keeps its money.
+At **צור פרויקט** a plan that finished saving is withdrawn into the new Project; one still
+saving stays linked, now to the Project, and its later Withdrawal becomes one more Funding
+Leg of it.
 _Avoid_: goal, allocation, scenario; **Saving** (חיסכון) is `הכנסות − הוצאות` and appears
 beside it only as "נחסך לפי המאזן"
 
@@ -298,7 +316,11 @@ read it as a loss. Whatever an Earmark has left is released to פנוי — a ca
 110,000 out of 120,000 leaves 10,000 visibly free — and the plan moves to the archive. No
 more than the plan's Earmark leaves a fund (פנוי is assigned first), and no fund goes below
 nought. A brokerage Account is released, never paid out of: selling is typed on מיפוי.
-A plan saving for a Planned Project is never withdrawn on its own.
+A plan saving for a Planned Project is never withdrawn on its own. A plan linked to a
+Project pays into it: its Withdrawal becomes one more "converted shekels" Funding Leg at the
+rate confirmed, and raises the Project's Total Cost by the same amount, so the money leaving
+the fund arrives on the Project's line and the household total moves only by the rate. If a
+Valuation is already stated, מיפוי keeps reading it and the Project asks for a new one.
 _Avoid_: spend, payout, redemption
 
 ### Equity

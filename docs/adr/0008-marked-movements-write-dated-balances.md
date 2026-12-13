@@ -10,7 +10,7 @@ per index fund — and remembering the עו"ש too, and the Contribution beside 
 note that moved nothing.
 
 So balances are still typed by hand, **except for the movements the household marks**: a
-Deposit in החודש on חסכונות (and, in later phases, a Withdrawal and צור פרויקט). A marked
+Deposit in החודש on חסכונות, a Withdrawal, and צור פרויקט (which lowers each fund it draws from). A marked
 movement writes the same dated rows a hand update writes — `account_balances`, or
 `position_balances` for an Account updated through its Positions — with the Contribution
 set. History, returns and one-row-per-Account-per-day need no special case.

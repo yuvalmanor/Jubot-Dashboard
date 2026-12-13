@@ -63,6 +63,11 @@ export interface SavingsPlan {
    * Project.
    */
   readonly plannedProjectId: string | null;
+  /**
+   * The Project it saves for once צור פרויקט made one, or null. A plan linked to a
+   * Project is withdrawn again, and its Withdrawal becomes one more Funding Leg.
+   */
+  readonly projectId: string | null;
 }
 
 export interface SavingsPlanDefinition {
@@ -77,6 +82,7 @@ export interface SavingsPlanDefinition {
   readonly accountIds?: readonly string[];
   readonly archivedOn?: CalendarDate | null;
   readonly plannedProjectId?: string | null;
+  readonly projectId?: string | null;
 }
 
 export class InvalidSavingsPlanError extends Error {
@@ -129,6 +135,7 @@ export function buildSavingsPlan(id: string, definition: SavingsPlanDefinition):
     defaultAccountId: definition.accountId,
     archivedOn: definition.archivedOn ?? null,
     plannedProjectId: definition.plannedProjectId ?? null,
+    projectId: definition.projectId ?? null,
   };
 }
 
@@ -363,6 +370,7 @@ export function editSavingsPlan(plan: SavingsPlan, edit: PlanEdit, movements: re
     accountIds: edit.accountIds,
     archivedOn: null,
     plannedProjectId: plan.plannedProjectId,
+    projectId: plan.projectId,
   });
 }
 
@@ -384,6 +392,7 @@ export function extendSavingsPlan(plan: SavingsPlan, extra: number, today: Calen
     accountIds: plan.accountIds,
     archivedOn: plan.archivedOn,
     plannedProjectId: plan.plannedProjectId,
+    projectId: plan.projectId,
   });
 }
 

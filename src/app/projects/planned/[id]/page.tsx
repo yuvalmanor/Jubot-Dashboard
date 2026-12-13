@@ -7,7 +7,7 @@ import { Toaster } from "@/components/toast";
 import { DatabaseNotConfiguredError } from "@/db/client";
 import { findPersonByEmail } from "@/db/people";
 import { loadBalanceUpdates, loadMapPositions, loadPositionBalances } from "@/db/where-is-the-money";
-import { type Money, toDecimalString } from "@/domain/money/money";
+import { type Money, isZero, toDecimalString } from "@/domain/money/money";
 import {
   type FiguresIn,
   type FundingSource,
@@ -159,6 +159,19 @@ function Body({
             לפי שער היום · {rate.name} <bdi className="tabular">{rate.rate.rate.toFixed(3)}</bdi> · {formatDate(rate.on)}
           </p>
         )}
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-stone-900/5 pt-4">
+          {isZero(reading.missing) ? null : (
+            <span className="text-xs text-amber-800" data-create-warning="true">
+              חסרים <bdi className="tabular font-medium">{whole(reading.missing)}</bdi>
+            </span>
+          )}
+          <Link
+            href={`/projects/planned/${project.id}/create` as Route}
+            className="inline-flex h-9 items-center rounded-xl bg-stone-900 px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-stone-800"
+          >
+            צור פרויקט
+          </Link>
+        </div>
         {reading.unconverted.length === 0 ? null : (
           <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
             אין שער יציג: {reading.unconverted.length} מקורות במטבע אחר לא נספרו.

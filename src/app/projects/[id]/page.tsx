@@ -34,6 +34,7 @@ import {
   findProject,
   readProject,
   statesAnything,
+  legSinceValuation,
 } from "@/domain/projects/projects";
 import {
   type Account,
@@ -162,6 +163,11 @@ export default async function ProjectPage({
 
             <div className="space-y-2 px-1">
               <MappingLine line={loaded.mapLine} />
+              {loaded.restate ? (
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900" data-restate-hint="true">
+                  נוספה רגל מימון אחרי עדכון השווי האחרון · כדאי לעדכן שווי
+                </p>
+              ) : null}
               <Legend />
             </div>
 
@@ -190,6 +196,8 @@ type Loaded =
       /** What the Project's own line on מיפוי reads today. */
       mapLine: ProjectLineReading | null;
       rate: DatedRate | null;
+      /** A Funding Leg arrived after the latest Valuation: state a new one. */
+      restate: boolean;
     }
   | { kind: "missing" }
   | { kind: "unavailable"; reason: string };
@@ -225,6 +233,7 @@ async function loadPage(email: string, id: string): Promise<Loaded> {
         on: dateOf(new Date()),
       }),
       rate,
+      restate: legSinceValuation(legs, valuations, project.id),
     };
   } catch (error) {
     if (error instanceof DatabaseNotConfiguredError) {

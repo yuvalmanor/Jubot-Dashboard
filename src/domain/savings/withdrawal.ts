@@ -23,12 +23,17 @@
  * - **One row per Account per day**, exactly as for a Deposit.
  * - **A plan saving for a Planned Project is not withdrawn on its own.** Its money
  *   is spent through the Project, at צור פרויקט.
+ * - **A plan linked to a Project pays into it.** Once צור פרויקט made the Project,
+ *   the plan's Withdrawal becomes one more Funding Leg — converted shekels, at the
+ *   rate confirmed — and raises the Project's Total Cost by the same amount, so the
+ *   money leaving the fund arrives on the Project's line on מיפוי.
  * - **A brokerage Account releases, it does not pay out.** It is not split into
  *   Earmarks and is updated through its Positions, so ending a brokerage plan
  *   leaves its money where it is; selling is typed on מיפוי.
  */
 
-import { type Money, add, compare, format, isNegative, isZero, negate, subtract, zero } from "@/domain/money/money";
+import { type ExchangeRate, type Money, add, compare, format, isNegative, isZero, negate, subtract, zero } from "@/domain/money/money";
+import { type FundingLeg, type Project, buildFundingLeg, legInPotCurrency } from "@/domain/projects/projects";
 import { type CalendarDate, compareDates, dateKey } from "@/domain/time/calendar-date";
 import type { MapAccount } from "@/domain/where-is-the-money/account";
 import type { BalanceUpdate } from "@/domain/where-is-the-money/balance-history";
@@ -59,6 +64,25 @@ export interface WithdrawalRequest {
   readonly amounts: readonly FundWithdrawal[];
   /** Ids for the movements, in the order they are made. */
   readonly newId: () => string;
+  /** The Project the money pays into: required for a plan linked to one. */
+  readonly into?: IntoProject;
+}
+
+/** The Project a Withdrawal pays into, and what is needed to make its Funding Leg. */
+export interface IntoProject {
+  readonly project: Project;
+  /** The Project's Total Cost before the Withdrawal; null when none was stated. */
+  readonly totalCost: Money | null;
+  /** The rate the shekels were converted at; null when the Project is run in shekels. */
+  readonly rate: ExchangeRate | null;
+  readonly legId: string;
+  /** What the leg is called; the plan's own name by default. */
+  readonly source?: string;
+}
+
+/** What a plan's money is called as a Funding Leg: "חיסכון · CGM 3". */
+export function planLegSource(plan: SavingsPlan): string {
+  return `חיסכון · ${plan.name}`.slice(0, 60);
 }
 
 export interface WithdrawalOutcome {
@@ -75,6 +99,10 @@ export interface WithdrawalOutcome {
   readonly withdrawn: Money;
   /** Everything released to פנוי. */
   readonly released: Money;
+  /** The Funding Leg the money became, when it paid into a Project and something left. */
+  readonly leg: FundingLeg | null;
+  /** The Project's Total Cost after the leg, when it paid into a Project. */
+  readonly totalCost: Money | null;
 }
 
 /** What a withdrawal offers before anything is typed: each fund's Earmark, in full. */
@@ -90,8 +118,15 @@ export function withdraw(
   const { plan, on } = request;
   const currency = SAVINGS_CURRENCY;
   if (plan.archivedOn !== null) throw new WithdrawalRefusedError(`${plan.name} כבר נמשכה`);
-  if (plan.plannedProjectId !== null) {
+  const into = request.into ?? null;
+  if (into === null && plan.plannedProjectId !== null && plan.projectId === null) {
     throw new WithdrawalRefusedError(`${plan.name} חוסכת לפרויקט בתכנון; הכסף שלה יוצא דרך הפרויקט`);
+  }
+  if (into === null && plan.projectId !== null) {
+    throw new WithdrawalRefusedError(`${plan.name} חוסכת לפרויקט; המשיכה נכנסת אליו כרגל מימון`);
+  }
+  if (into !== null && plan.projectId !== null && into.project.id !== plan.projectId) {
+    throw new WithdrawalRefusedError(`${plan.name} חוסכת לפרויקט אחר`);
   }
 
   const earmarks = splitByAccount(plan, movements);
@@ -152,13 +187,29 @@ export function withdraw(
   }
 
   const sum = (list: readonly SavingsMovement[]) => list.reduce((total, movement) => add(total, movement.amount), zero(currency));
+  const withdrawn = negate(sum(withdrawals));
+  let leg: FundingLeg | null = null;
+  let totalCost: Money | null = null;
+  if (into !== null) {
+    const before = into.totalCost ?? zero(into.project.currency);
+    if (!isZero(withdrawn)) {
+      leg = buildFundingLeg(
+        into.legId,
+        { projectId: into.project.id, source: into.source ?? planLegSource(plan), amount: withdrawn, rate: into.rate, paidOn: on },
+        into.project,
+      );
+    }
+    totalCost = leg === null ? before : add(before, legInPotCurrency(leg, into.project));
+  }
   return {
     planId: plan.id,
     archivedOn: on,
     movements: [...withdrawals, ...releases],
     rows,
     balances,
-    withdrawn: negate(sum(withdrawals)),
+    withdrawn,
     released: negate(sum(releases)),
+    leg,
+    totalCost,
   };
 }

@@ -1,4 +1,5 @@
-import { isCurrency, money } from "@/domain/money/money";
+import { type Money, isCurrency, money } from "@/domain/money/money";
+import type { FundingLeg, Project } from "@/domain/projects/projects";
 import { projectEarmarksOf } from "@/domain/projects/planned-project";
 import type {
   BalanceState,
@@ -22,7 +23,14 @@ import type { PositionUpdate } from "@/domain/where-is-the-money/position";
 
 import { type TransactionQuery, query, withTransaction } from "./client";
 import { loadFundingSources } from "./planned-projects";
-import { loadBalanceUpdates, loadMapPositions, loadPositionBalances } from "./where-is-the-money";
+import { insertFundingLeg, loadProjects } from "./projects";
+import {
+  loadBalanceUpdates,
+  loadMapPositions,
+  loadPositionBalances,
+  loadProjectTotalCosts,
+  saveProjectTotalCost,
+} from "./where-is-the-money";
 
 /**
  * Reading and writing חסכונות (ADR 0008): Savings Plans, their movements, and the
@@ -78,6 +86,7 @@ interface PlanRow extends Record<string, unknown> {
   account_id: string | null;
   account_ids: string[] | null;
   planned_project_id: string | null;
+  project_id: string | null;
 }
 
 /** Every plan, archived ones included, oldest first. */
@@ -87,7 +96,7 @@ export async function loadSavingsPlans(run: TransactionQuery = query): Promise<r
             p.target_minor::text as target_minor, p.months,
             to_char(p.start_month, 'YYYY-MM-DD') as start_month,
             to_char(p.archived_on, 'YYYY-MM-DD') as archived_on,
-            p.planned_project_id,
+            p.planned_project_id, p.project_id,
             a.account_id,
             (select array_agg(o.account_id::text order by o.is_default desc, o.account_id)
                from savings_plan_accounts o where o.plan_id = p.id) as account_ids
@@ -110,6 +119,7 @@ export async function loadSavingsPlans(run: TransactionQuery = query): Promise<r
       accountIds: row.account_ids ?? [],
       archivedOn: row.archived_on === null ? null : parseDateKey(row.archived_on),
       plannedProjectId: row.planned_project_id,
+      projectId: row.project_id,
     });
   });
 }
@@ -125,7 +135,7 @@ async function writePlanAccounts(run: TransactionQuery, plan: SavingsPlan): Prom
   }
 }
 
-async function insertMovement(run: TransactionQuery, movement: SavingsMovement): Promise<void> {
+export async function insertMovement(run: TransactionQuery, movement: SavingsMovement): Promise<void> {
   await run(
     `insert into savings_movements (id, plan_id, kind, account_id, "on", amount_minor, currency)
      values ($1, $2, $3, $4, $5::date, $6, $7)`,
@@ -341,7 +351,7 @@ const UPSERT_POSITION_BALANCE = `
     set amount_minor       = excluded.amount_minor,
         contribution_minor = excluded.contribution_minor`;
 
-async function writeBalance(run: TransactionQuery, update: BalanceUpdate): Promise<void> {
+export async function writeBalance(run: TransactionQuery, update: BalanceUpdate): Promise<void> {
   await run(UPSERT_BALANCE, [
     update.accountId,
     dateKey(update.on),
@@ -452,6 +462,15 @@ export async function undoStoredDeposit(
 
 // --- assignments of פנוי and Withdrawals ---------------------------------------------
 
+/** What a movement did to one balance row, so undo knows whether the row is its own. */
+export async function insertMovementRow(run: TransactionQuery, movementId: string, row: MovementRow): Promise<void> {
+  await run(
+    `insert into savings_movement_rows (movement_id, holder_kind, holder_id, "on", amount_minor, row_created)
+     values ($1, $2, $3, $4::date, $5, $6)`,
+    [movementId, row.holder.kind, row.holder.id, dateKey(row.on), row.amount.minorUnits, row.rowCreated],
+  );
+}
+
 /** Everything one assignment or Withdrawal changes, as the domain decided it. */
 export interface PlanMovementWrite {
   readonly movements: readonly SavingsMovement[];
@@ -460,6 +479,8 @@ export interface PlanMovementWrite {
   readonly balances: readonly BalanceUpdate[];
   /** A Withdrawal moves its plan to the archive. */
   readonly archive: { readonly planId: string; readonly on: CalendarDate } | null;
+  /** A linked plan's Withdrawal: the Funding Leg it became, and the Project's new Total Cost. */
+  readonly intoProject?: { readonly project: Project; readonly leg: FundingLeg | null; readonly totalCost: Money } | null;
 }
 
 /** What `decide` is handed: the plans, their movements, the Planned Projects' Earmarks and the balances, all read inside the transaction. */
@@ -468,6 +489,9 @@ export interface PlanMovementState {
   readonly movements: readonly SavingsMovement[];
   readonly projectEarmarks: readonly ProjectEarmark[];
   readonly balances: BalanceState;
+  /** The Projects, and each one's Total Cost: what a linked plan's Withdrawal pays into. */
+  readonly projects: readonly Project[];
+  readonly totalCosts: ReadonlyMap<string, Money>;
 }
 
 /**
@@ -478,26 +502,28 @@ export interface PlanMovementState {
 export async function writePlanMovements(decide: (state: PlanMovementState) => PlanMovementWrite): Promise<PlanMovementWrite> {
   return withTransaction(async (run) => {
     await run(`lock table savings_movements in share row exclusive mode`);
+    const projects = await loadProjects(run);
     const write = decide({
       plans: await loadSavingsPlans(run),
       movements: await loadSavingsMovements(run),
       projectEarmarks: projectEarmarksOf(await loadFundingSources(run)),
       balances: await loadBalanceState(run),
+      projects,
+      totalCosts: await loadProjectTotalCosts(projects, run),
     });
     for (const update of write.balances) await writeBalance(run, update);
     for (const movement of write.movements) await insertMovement(run, movement);
-    for (const { movementId, row } of write.rows) {
-      await run(
-        `insert into savings_movement_rows (movement_id, holder_kind, holder_id, "on", amount_minor, row_created)
-         values ($1, $2, $3, $4::date, $5, $6)`,
-        [movementId, row.holder.kind, row.holder.id, dateKey(row.on), row.amount.minorUnits, row.rowCreated],
-      );
-    }
+    for (const { movementId, row } of write.rows) await insertMovementRow(run, movementId, row);
     if (write.archive !== null) {
       await run(`update savings_plans set archived_on = $2::date where id = $1 and archived_on is null`, [
         write.archive.planId,
         dateKey(write.archive.on),
       ]);
+    }
+    if (write.intoProject !== undefined && write.intoProject !== null) {
+      const { project, leg, totalCost } = write.intoProject;
+      if (leg !== null) await insertFundingLeg(leg.id, leg, project, run);
+      await saveProjectTotalCost(project.id, totalCost, run);
     }
     return write;
   });

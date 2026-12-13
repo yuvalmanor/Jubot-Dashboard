@@ -1064,6 +1064,21 @@ export function latestValuation(
 }
 
 /**
+ * Whether money arrived after the Valuation מיפוי reads: a Funding Leg paid after the
+ * latest one was stated. מיפוי keeps reading the Valuation, which no longer counts
+ * that money, so the Project asks for a new one. False while nothing is stated.
+ */
+export function legSinceValuation(
+  legs: readonly FundingLeg[],
+  valuations: readonly ProjectValuation[],
+  projectId: string,
+): boolean {
+  const latest = latestValuation(valuations, projectId);
+  if (latest === null) return false;
+  return legsOf(legs, projectId).some((leg) => compareDates(leg.paidOn, latest.statedOn) > 0);
+}
+
+/**
  * What a project is worth, and on whose word. `cost` sits beside it always,
  * because "what we put in" and "what it is said to be worth" are two questions
  * and the first cannot be argued with.

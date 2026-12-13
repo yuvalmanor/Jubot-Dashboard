@@ -997,6 +997,13 @@ create table if not exists funding_sources (
 create index if not exists funding_sources_project_idx on funding_sources (planned_project_id);
 create unique index if not exists funding_sources_one_per_plan on funding_sources (savings_plan_id);
 
+-- צור פרויקט (Phase 43): a plan the Planned Project had is linked to the Project it
+-- became, so a later Withdrawal of the plan becomes one more Funding Leg of it.
+-- `planned_project_id` stays as the record of where the plan came from. Deleting the
+-- Project unlinks the plan, which keeps its money.
+alter table savings_plans
+  add column if not exists project_id uuid references projects (id) on delete set null;
+
 -- --------------------------------------------------------------------------
 -- The old לוח תכנון, removed (plans/savings-and-planned-projects.md, Phase 40)
 -- --------------------------------------------------------------------------

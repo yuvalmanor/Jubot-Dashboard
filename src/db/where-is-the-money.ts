@@ -70,8 +70,8 @@ function toMapAccount(row: MapAccountRow): MapAccount {
 }
 
 /** Every Account, open and closed: a closed one still has a history to answer for. */
-export async function loadMapAccounts(): Promise<readonly MapAccount[]> {
-  const rows = await query<MapAccountRow>(
+export async function loadMapAccounts(run: TransactionQuery = query): Promise<readonly MapAccount[]> {
+  const rows = await run<MapAccountRow>(
     `select id, name, currency, bucket, asset_class, person_id,
             to_char(opened_on, 'YYYY-MM-DD') as opened_on,
             to_char(closed_on, 'YYYY-MM-DD') as closed_on
@@ -312,8 +312,11 @@ interface TotalCostRow extends Record<string, unknown> {
 }
 
 /** Each Project's typed Total Cost, in its own currency. A Project with none is absent. */
-export async function loadProjectTotalCosts(projects: readonly Project[]): Promise<ReadonlyMap<string, Money>> {
-  const rows = await query<TotalCostRow>(`select id, total_cost_minor::text as total_cost_minor from projects`);
+export async function loadProjectTotalCosts(
+  projects: readonly Project[],
+  run: TransactionQuery = query,
+): Promise<ReadonlyMap<string, Money>> {
+  const rows = await run<TotalCostRow>(`select id, total_cost_minor::text as total_cost_minor from projects`);
   const costs = new Map<string, Money>();
   for (const row of rows) {
     if (row.total_cost_minor === null) continue;
@@ -324,8 +327,8 @@ export async function loadProjectTotalCosts(projects: readonly Project[]): Promi
   return costs;
 }
 
-export async function saveProjectTotalCost(projectId: string, amount: Money): Promise<void> {
-  await query(`update projects set total_cost_minor = $2 where id = $1`, [projectId, amount.minorUnits]);
+export async function saveProjectTotalCost(projectId: string, amount: Money, run: TransactionQuery = query): Promise<void> {
+  await run(`update projects set total_cost_minor = $2 where id = $1`, [projectId, amount.minorUnits]);
 }
 
 

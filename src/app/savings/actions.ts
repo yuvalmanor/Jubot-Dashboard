@@ -25,7 +25,7 @@ import {
   loadMapPositions,
   saveBalance,
 } from "@/db/where-is-the-money";
-import { InvalidMoneyError, type Money, format, parseMoneyInput } from "@/domain/money/money";
+import { type ExchangeRate, InvalidMoneyError, type Money, exchangeRate, format, parseMoneyInput } from "@/domain/money/money";
 import {
   type BalanceState,
   type DepositOutcome,
@@ -324,23 +324,53 @@ export async function withdrawPlanAction(planId: string, form: FormData): Promis
       const amount = parseMoneyInput(value, SAVINGS_CURRENCY);
       if (amount !== null) amounts.push({ accountId: key.slice("withdraw:".length), amount });
     }
+    const typedRate = Number(readText(form, "rate").replace(/,/g, "").trim());
     let withdrawn = "";
     let name = "";
-    await writePlanMovements(({ plans, movements, balances }) => {
+    let into = "";
+    await writePlanMovements(({ plans, movements, balances, projects, totalCosts }) => {
       const plan = plans.find((candidate) => candidate.id === planId);
       if (plan === undefined) throw new WithdrawalRefusedError("התוכנית אינה קיימת");
-      const outcome = withdraw({ plan, accounts, on: today, amounts, newId: () => crypto.randomUUID() }, movements, balances);
+      // A plan linked to a Project pays into it: its Withdrawal is one more Funding Leg.
+      const project = plan.projectId === null ? null : (projects.find((candidate) => candidate.id === plan.projectId) ?? null);
+      if (plan.projectId !== null && project === null) throw new WithdrawalRefusedError("הפרויקט של התוכנית אינו קיים");
+      let rate: ExchangeRate | null = null;
+      if (project !== null && project.currency !== SAVINGS_CURRENCY) {
+        if (!Number.isFinite(typedRate) || typedRate <= 0) throw new WithdrawalRefusedError("יש להקליד את שער ההמרה");
+        rate = exchangeRate("USD", "ILS", typedRate);
+      }
+      const outcome = withdraw(
+        {
+          plan,
+          accounts,
+          on: today,
+          amounts,
+          newId: () => crypto.randomUUID(),
+          into:
+            project === null
+              ? undefined
+              : { project, totalCost: totalCosts.get(project.id) ?? null, rate, legId: crypto.randomUUID() },
+        },
+        movements,
+        balances,
+      );
       withdrawn = format(outcome.withdrawn, { withMinorUnits: false });
       name = plan.name;
+      into = project === null ? "" : project.name;
       return {
         movements: outcome.movements,
         rows: outcome.rows,
         balances: outcome.balances,
         archive: { planId: plan.id, on: outcome.archivedOn },
+        intoProject: project === null || outcome.totalCost === null ? null : { project, leg: outcome.leg, totalCost: outcome.totalCost },
       };
     });
     revalidateAll();
-    return { ok: true, message: `נמשכו ${withdrawn} מ${name}. התוכנית עברה לארכיון` };
+    revalidatePath("/projects", "layout");
+    return {
+      ok: true,
+      message: into === "" ? `נמשכו ${withdrawn} מ${name}. התוכנית עברה לארכיון` : `נמשכו ${withdrawn} מ${name} אל ${into}. התוכנית עברה לארכיון`,
+    };
   } catch (error) {
     return refusal(error);
   }

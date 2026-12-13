@@ -44,8 +44,13 @@ export interface HistoryLine {
 export interface PlanView {
   readonly id: string;
   readonly name: string;
-  /** The Planned Project it saves for: such a plan has no משיכה of its own. */
-  readonly project: { readonly id: string; readonly name: string } | null;
+  /**
+   * The project it saves for, and where its tag leads: a Planned Project, whose plan
+   * has no משיכה of its own, or the Project צור פרויקט made of it.
+   */
+  readonly project: { readonly id: string; readonly name: string; readonly href: string } | null;
+  /** The Project its משיכה pays into, as one more Funding Leg, with today's rate offered. */
+  readonly paysInto: { readonly name: string; readonly currency: "ILS" | "USD"; readonly rate: string } | null;
   /** Plain decimals, empty when not set. */
   readonly monthly: string;
   readonly target: string;
@@ -531,8 +536,9 @@ export function PlanActions({ plan, funds }: { plan: PlanView; funds: readonly F
   const [sheet, setSheet] = useState<PlanSheet>(null);
   const close = () => setSheet(null);
   const archived = plan.status === "archived";
-  // A plan saving for a Planned Project is spent through the Project, never on its own.
-  const withdrawable = !archived && plan.project === null;
+  // A plan saving for a Planned Project is spent through the Project, never on its own;
+  // once the Project exists, its משיכה pays into it.
+  const withdrawable = !archived && (plan.project === null || plan.paysInto !== null);
   return (
     <>
       <div className="flex gap-1">
@@ -832,7 +838,15 @@ function WithdrawSheet({ plan, funds, open, onClose }: { plan: PlanView; funds: 
           משיכה מ<bdi>{plan.name}</bdi>
         </>
       }
-      subtitle="כמה יוצא מכל קרן. מה שנשאר חוזר לפנוי, והתוכנית עוברת לארכיון."
+      subtitle={
+        plan.paysInto === null ? (
+          "כמה יוצא מכל קרן. מה שנשאר חוזר לפנוי, והתוכנית עוברת לארכיון."
+        ) : (
+          <>
+            נכנס ל<bdi>{plan.paysInto.name}</bdi> כרגל מימון. מה שנשאר חוזר לפנוי.
+          </>
+        )
+      }
       footer={
         <div className="flex w-full justify-end gap-2">
           <SheetButton onClick={close}>ביטול</SheetButton>
@@ -909,6 +923,14 @@ function WithdrawForm({
           })}
         </ul>
       )}
+      {plan.paysInto !== null && plan.paysInto.currency !== ILS ? (
+        <div className="mt-4">
+          <Label htmlFor="withdraw-rate" hint="שער יציג היום">
+            שער ההמרה לדולר
+          </Label>
+          <input id="withdraw-rate" name="rate" inputMode="decimal" defaultValue={plan.paysInto.rate} className={`${FIELD} tabular`} dir="ltr" />
+        </div>
+      ) : null}
       {plan.holdings.length === 0 ? null : (
         <dl className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-sunken p-3.5">
           <div>
