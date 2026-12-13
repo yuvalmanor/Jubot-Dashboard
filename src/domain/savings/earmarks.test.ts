@@ -47,10 +47,10 @@ const MOVEMENTS = [
 describe("a fund's Earmarks", () => {
   it("are each plan's movements in that fund", () => {
     expect(earmarksIn("ayalon", MOVEMENTS)).toEqual([
-      { planId: "emergency", amount: ILS(120_000) },
-      { planId: "car", amount: ILS(60_000) },
+      { owner: "plan", ownerId: "emergency", amount: ILS(120_000) },
+      { owner: "plan", ownerId: "car", amount: ILS(60_000) },
     ]);
-    expect(earmarksIn("mor", MOVEMENTS)).toEqual([{ planId: "car", amount: ILS(30_000) }]);
+    expect(earmarksIn("mor", MOVEMENTS)).toEqual([{ owner: "plan", ownerId: "car", amount: ILS(30_000) }]);
     expect(earmarkOf("emergency", "mor", MOVEMENTS)).toBeNull();
   });
 

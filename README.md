@@ -745,6 +745,36 @@ money inside the same pot. Naming the account that carries the project lets the 
 what that account should read and report it when it does not — it never writes into the
 snapshot, because a project's value in מיפוי is a figure a person states.
 
+### בתכנון
+
+A **Planned Project** (`src/domain/projects/planned-project.ts`) is a Project before צור
+פרויקט, in its own table (`planned_projects`) so that no reader of `projects` — מיפוי,
+שווי נטו, the Annual Review — can show a plan by mistake. `/projects` lists them under
+"בתכנון", above the existing Projects; each has a page at `/projects/planned/[id]` with
+three figures (דרוש, מכוסה, חסר), one bar coloured by source, and the sources, all
+written in dialogs that answer rather than redirect (`planned/dialogs.tsx`).
+
+Its **Funding Sources** (`funding_sources`) are of five kinds, each in its own currency:
+
+- **תוכנית חיסכון** creates a real Savings Plan linked to the Planned Project
+  (`savings_plans.planned_project_id`), named after it, with monthly × months as its
+  target. It is in החודש like any other plan, carries a "פרויקט" tag, and has no משיכה of
+  its own — `withdraw()` refuses it. The source stores no amount: it reads the plan's.
+- **משיכה מקרן** is the Planned Project's Earmark on that fund, no more than the fund's
+  פנוי. It is the source itself, so it shows on the fund's bar on חסכונות and on מיפוי as
+  "CGM 3 · בתכנון", and an assignment of פנוי counts it.
+- **מכירת RSU** names one of מיפוי's two RSU lines and a gross amount up to its value; it
+  brings that amount less the line's rate from `settings` (capital gains for עברו
+  שנתיים, ordinary income otherwise), applied once.
+- **הלוואה** and **אחר**.
+
+Covered and missing are read at a rate that is handed in and named — today's Bank of
+Israel שער יציג from `readUsdRate`, shown beside the figures with its date. Without a Bank
+of Israel rate, a source in another currency is counted nowhere and the page says so.
+
+Deleting a Planned Project removes its sources: a fund's Earmark returns to פנוי, and its
+Savings Plans become ordinary ones that keep their money.
+
 ## מחשבון RSU
 
 `src/domain/rsu/rsu-position.ts` holds the position and `/rsu` reads it. A **Grant** is what

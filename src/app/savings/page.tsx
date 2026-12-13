@@ -1,3 +1,6 @@
+import type { Route } from "next";
+import Link from "next/link";
+
 import { AppHeader } from "@/components/app-header";
 import { EarmarkBar } from "@/components/earmark-bar";
 import { Toaster } from "@/components/toast";
@@ -5,12 +8,14 @@ import { loadCategories } from "@/db/categories";
 import { DatabaseNotConfiguredError } from "@/db/client";
 import { loadLedger } from "@/db/ledger";
 import { type Person, findPersonByEmail } from "@/db/people";
+import { loadFundingSources, loadPlannedProjects } from "@/db/planned-projects";
 import { loadProjects } from "@/db/projects";
 import { loadDeposits, loadSavingsMovements, loadSavingsPlans, loadSourceAccountId } from "@/db/savings";
 import { loadHouseholdSettings } from "@/db/settings";
 import { loadBalanceUpdates, loadMapAccounts, loadMapPositions, loadPositionBalances } from "@/db/where-is-the-money";
 import { HOUSEHOLD_SCOPE, availableToMove } from "@/domain/ledger/ledger-analytics";
 import { type Money, format, isNegative, isZero, negate, toDecimalString } from "@/domain/money/money";
+import { plannedEarmarkName, projectEarmarksOf } from "@/domain/projects/planned-project";
 import { type RecordedDeposit, canUndo, sourceAfter } from "@/domain/savings/deposit";
 import { type EarmarkedFund, earmarkedFunds } from "@/domain/savings/earmarks";
 import {
@@ -77,8 +82,22 @@ async function loadPage(email: string): Promise<Loaded> {
       return { kind: "unavailable", reason: `הכתובת ${email} אינה משויכת לאף אדם בטבלת people.` };
     }
     const today = dateOf(new Date());
-    const [accounts, updates, positions, positionUpdates, projects, settings, plans, movements, deposits, sourceAccountId, ledger, categories] =
-      await Promise.all([
+    const [
+      accounts,
+      updates,
+      positions,
+      positionUpdates,
+      projects,
+      settings,
+      plans,
+      movements,
+      deposits,
+      sourceAccountId,
+      ledger,
+      categories,
+      plannedProjects,
+      fundingSources,
+    ] = await Promise.all([
         loadMapAccounts(),
         loadBalanceUpdates(),
         loadMapPositions(),
@@ -91,6 +110,8 @@ async function loadPage(email: string): Promise<Loaded> {
         loadSourceAccountId(),
         loadLedger(),
         loadCategories(),
+        loadPlannedProjects(),
+        loadFundingSources(),
       ]);
 
     const context = { accounts, positions, projects, rsuAccountId: settings.rsuAccountId, sourceAccountId };
@@ -118,7 +139,8 @@ async function loadPage(email: string): Promise<Loaded> {
       // A plan's own funds stay choosable in its edit even if no longer offered for a new plan.
       const own = plan.accountIds.flatMap((id) => accounts.filter((account) => account.id === id)).map(fundOption);
       const funds = [...own, ...offered.filter((option) => !plan.accountIds.includes(option.id))];
-      return { plan, card, view: planView(plan, card, movements, accountName), funds };
+      const project = plannedProjects.find((candidate) => candidate.id === plan.plannedProjectId) ?? null;
+      return { plan, card, view: planView(plan, card, movements, accountName, project), funds };
     };
 
     return {
@@ -130,9 +152,21 @@ async function loadPage(email: string): Promise<Loaded> {
       plans: plans.filter((plan) => !isArchived(plan)).map(shown),
       archived: plans.filter(isArchived).map(shown),
       offered,
-      funds: earmarkedFunds({ accounts, updates, positions: { positions, updates: positionUpdates }, plans, movements, today }),
+      funds: earmarkedFunds({
+        accounts,
+        updates,
+        positions: { positions, updates: positionUpdates },
+        plans,
+        movements,
+        projectEarmarks: projectEarmarksOf(fundingSources),
+        today,
+      }),
       accountNames: new Map(accounts.map((account) => [account.id, account.name])),
-      planNames: new Map(plans.map((plan) => [plan.id, plan.name])),
+      // An Earmark's owner: a plan, or a Planned Project drawing from the fund.
+      planNames: new Map([
+        ...plans.map((plan): [string, string] => [plan.id, plan.name]),
+        ...plannedProjects.map((project): [string, string] => [project.id, plannedEarmarkName(project.name)]),
+      ]),
       sources: sourceCandidates(context),
     };
   } catch (error) {
@@ -478,10 +512,12 @@ function planView(
   card: PlanCard,
   movements: readonly SavingsMovement[],
   accountName: (id: string) => string,
+  project: { readonly id: string; readonly name: string } | null,
 ): PlanView {
   return {
     id: plan.id,
     name: plan.name,
+    project: project === null ? null : { id: project.id, name: project.name },
     monthly: plan.monthly === null ? "" : plain(plan.monthly),
     target: plan.target === null ? "" : plain(plan.target),
     months: plan.months === null ? "" : String(plan.months),
@@ -538,6 +574,7 @@ function PlansSection({
                 <p className="flex flex-wrap items-center gap-2 font-medium text-stone-900">
                   <bdi>{plan.name}</bdi>
                   <StatusTag card={card} />
+                  {view.project === null ? null : <ProjectTag project={view.project} />}
                 </p>
                 {plan.monthly === null ? null : (
                   <p className="tabular shrink-0 text-xs text-stone-500">
@@ -555,6 +592,20 @@ function PlansSection({
         </ul>
       )}
     </section>
+  );
+}
+
+/** "פרויקט": the plan saves for a Planned Project, and its money leaves only through it. */
+function ProjectTag({ project }: { project: { readonly id: string; readonly name: string } }) {
+  return (
+    <Link
+      href={`/projects/planned/${project.id}` as Route}
+      title={`חוסכת ל${project.name}`}
+      data-project-tag={project.id}
+      className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-800 ring-1 ring-sky-700/15 hover:bg-sky-100"
+    >
+      פרויקט
+    </Link>
   );
 }
 

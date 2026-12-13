@@ -213,19 +213,29 @@ The new לוח תכנון, living in פרויקטים ונכסים.
 
 ### Acceptance criteria
 
-- [ ] Covered and missing are computed at a rate that is handed in and named, never an
+- [x] Covered and missing are computed at a rate that is handed in and named, never an
       implicit one. Mixed currencies are covered by tests.
-- [ ] An RSU source's net applies its line's tax rate once. Both lines are covered by tests.
-- [ ] A Savings Plan source creates a linked plan that appears in החודש and cannot be
+- [x] An RSU source's net applies its line's tax rate once. Both lines are covered by tests.
+- [x] A Savings Plan source creates a linked plan that appears in החודש and cannot be
       withdrawn on its own.
-- [ ] A fund-withdrawal source shows on the fund's Earmark bar under the Project's name.
-- [ ] Deleting a Planned Project releases its Earmarks and unlinks its plans. Covered by
+- [x] A fund-withdrawal source shows on the fund's Earmark bar under the Project's name.
+      _Read "CGM 3 · בתכנון", so it is never mistaken for the Savings Plan of the same name
+      saving for it._
+- [x] Deleting a Planned Project releases its Earmarks and unlinks its plans. Covered by
       tests.
-- [ ] מיפוי, שווי נטו and the Annual Review are identical with and without a Planned
+- [x] מיפוי, שווי נטו and the Annual Review are identical with and without a Planned
       Project.
-- [ ] CONTEXT.md has Planned Project and Funding Source.
-- [ ] Verified in the browser: a CGM 3 plan with one source of each kind shows the right
+      _Local, 2026-12-13: the main text of מיפוי (with and without פנסיוני), שווי נטו, סיכום
+      שנתי and 2025 compared before and after deleting CGM 3 — identical but for the fund's
+      Earmark bar, the one trace the criterion above asks for._
+- [x] CONTEXT.md has Planned Project and Funding Source.
+- [x] Verified in the browser: a CGM 3 plan with one source of each kind shows the right
       three figures and bar.
+      _Local, 2026-12-13, at a שער יציג of 3.326: $150,000 needed; 10,000 × 5 into איילון
+      ($15,033), 185,000 ₪ from איילון ($55,622), $40,000 of עברו שנתיים less 25% ($30,000),
+      a 74,000 ₪ loan ($22,249) and $5,000 other — $127,904 covered, $22,096 missing. A
+      300,000 ₪ withdrawal from איילון's 294,000 פנוי was refused in the dialog; a 10,000
+      Deposit then read as "נחסכו 10,000 מתוך 50,000"._
 
 ---
 

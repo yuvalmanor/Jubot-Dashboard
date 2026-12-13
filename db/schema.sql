@@ -944,6 +944,60 @@ create index if not exists savings_movement_rows_holder_idx
   on savings_movement_rows (holder_kind, holder_id, "on");
 
 -- --------------------------------------------------------------------------
+-- פרויקטים בתכנון — Planned Projects and their Funding Sources
+-- --------------------------------------------------------------------------
+
+-- פרויקט בתכנון — a Project before צור פרויקט: a name, the currency it will be run
+-- in, and what it needs. A table of its own rather than a status on `projects`, so
+-- מיפוי, שווי נטו, the Annual Review and every other reader of `projects` cannot
+-- show a plan by mistake. `project_id` is the Project it became (Phase 43).
+create table if not exists planned_projects (
+  id              uuid    primary key default gen_random_uuid(),
+  name            text    not null,
+  currency        text    not null check (currency in ('ILS', 'USD')),
+  required_minor  bigint  not null check (required_minor > 0),
+  created_on      date    not null,
+  project_id      uuid    references projects (id)
+);
+
+-- A Savings Plan saving for a Planned Project. Deleting the Planned Project unlinks
+-- the plan, which keeps its money and becomes an ordinary one.
+alter table savings_plans
+  add column if not exists planned_project_id uuid references planned_projects (id) on delete set null;
+
+-- מקור מימון — the future-tense Funding Leg: a kind, an amount in its own currency,
+-- and what the kind names. No rate: what it reads in the Project's currency is
+-- computed at today's שער יציג on every read.
+--
+-- - `savings_plan` names the plan it created; its amount is the plan's, never a
+--   copy, so it is null here. Deleting the plan deletes the source.
+-- - `fund_withdrawal` names a fund; its amount is the Project's Earmark there.
+-- - `rsu_sale` names a מיפוי RSU line; its amount is gross, up to the line's value.
+-- - `loan` names a lender; `other` may carry a note.
+create table if not exists funding_sources (
+  id                  uuid        primary key default gen_random_uuid(),
+  planned_project_id  uuid        not null references planned_projects (id) on delete cascade,
+  kind                text        not null
+                      check (kind in ('savings_plan', 'fund_withdrawal', 'rsu_sale', 'loan', 'other')),
+  amount_minor        bigint      check (amount_minor > 0),
+  currency            text        not null check (currency in ('ILS', 'USD')),
+  savings_plan_id     uuid        references savings_plans (id) on delete cascade,
+  account_id          uuid        references accounts (id),
+  rsu_line            text        check (rsu_line in ('qualified', 'unqualified')),
+  lender              text,
+  note                text,
+  created_at          timestamptz not null default now(),
+  check ((kind = 'savings_plan') = (savings_plan_id is not null)),
+  check ((kind = 'savings_plan') = (amount_minor is null)),
+  check ((kind = 'fund_withdrawal') = (account_id is not null)),
+  check ((kind = 'rsu_sale') = (rsu_line is not null)),
+  check ((kind = 'loan') = (lender is not null))
+);
+
+create index if not exists funding_sources_project_idx on funding_sources (planned_project_id);
+create unique index if not exists funding_sources_one_per_plan on funding_sources (savings_plan_id);
+
+-- --------------------------------------------------------------------------
 -- The old לוח תכנון, removed (plans/savings-and-planned-projects.md, Phase 40)
 -- --------------------------------------------------------------------------
 

@@ -44,6 +44,8 @@ export interface HistoryLine {
 export interface PlanView {
   readonly id: string;
   readonly name: string;
+  /** The Planned Project it saves for: such a plan has no משיכה of its own. */
+  readonly project: { readonly id: string; readonly name: string } | null;
   /** Plain decimals, empty when not set. */
   readonly monthly: string;
   readonly target: string;
@@ -529,6 +531,8 @@ export function PlanActions({ plan, funds }: { plan: PlanView; funds: readonly F
   const [sheet, setSheet] = useState<PlanSheet>(null);
   const close = () => setSheet(null);
   const archived = plan.status === "archived";
+  // A plan saving for a Planned Project is spent through the Project, never on its own.
+  const withdrawable = !archived && plan.project === null;
   return (
     <>
       <div className="flex gap-1">
@@ -537,7 +541,7 @@ export function PlanActions({ plan, funds }: { plan: PlanView; funds: readonly F
         ) : (
           <>
             <CardButton onClick={() => setSheet("edit")}>עריכה</CardButton>
-            <CardButton onClick={() => setSheet("withdraw")}>משיכה</CardButton>
+            {withdrawable ? <CardButton onClick={() => setSheet("withdraw")}>משיכה</CardButton> : null}
           </>
         )}
       </div>
@@ -546,7 +550,7 @@ export function PlanActions({ plan, funds }: { plan: PlanView; funds: readonly F
       ) : (
         <EditSheet plan={plan} funds={funds} open={sheet === "edit"} onClose={close} onDelete={() => setSheet("delete")} />
       )}
-      {archived ? null : <WithdrawSheet plan={plan} funds={funds} open={sheet === "withdraw"} onClose={close} />}
+      {withdrawable ? <WithdrawSheet plan={plan} funds={funds} open={sheet === "withdraw"} onClose={close} /> : null}
       <DeleteSheet plan={plan} open={sheet === "delete"} onClose={close} onBack={() => setSheet("edit")} />
     </>
   );

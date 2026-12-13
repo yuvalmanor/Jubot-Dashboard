@@ -21,6 +21,8 @@
  * - **No more than the Earmark, no more than the balance.** Money no plan claims is
  *   assigned to the plan first; a fund never goes below nought.
  * - **One row per Account per day**, exactly as for a Deposit.
+ * - **A plan saving for a Planned Project is not withdrawn on its own.** Its money
+ *   is spent through the Project, at צור פרויקט.
  * - **A brokerage Account releases, it does not pay out.** It is not split into
  *   Earmarks and is updated through its Positions, so ending a brokerage plan
  *   leaves its money where it is; selling is typed on מיפוי.
@@ -88,6 +90,9 @@ export function withdraw(
   const { plan, on } = request;
   const currency = SAVINGS_CURRENCY;
   if (plan.archivedOn !== null) throw new WithdrawalRefusedError(`${plan.name} כבר נמשכה`);
+  if (plan.plannedProjectId !== null) {
+    throw new WithdrawalRefusedError(`${plan.name} חוסכת לפרויקט בתכנון; הכסף שלה יוצא דרך הפרויקט`);
+  }
 
   const earmarks = splitByAccount(plan, movements);
   const seen = new Set<string>();

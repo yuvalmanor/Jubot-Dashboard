@@ -57,6 +57,12 @@ export interface SavingsPlan {
   /** The Account a Deposit goes into unless another is picked. */
   readonly defaultAccountId: string;
   readonly archivedOn: CalendarDate | null;
+  /**
+   * The Planned Project this plan saves for, or null. A linked plan is tagged
+   * "פרויקט" and is never withdrawn on its own: its money is spent through the
+   * Project.
+   */
+  readonly plannedProjectId: string | null;
 }
 
 export interface SavingsPlanDefinition {
@@ -70,6 +76,7 @@ export interface SavingsPlanDefinition {
   /** Every Account the plan deposits into; the default is added when missing. */
   readonly accountIds?: readonly string[];
   readonly archivedOn?: CalendarDate | null;
+  readonly plannedProjectId?: string | null;
 }
 
 export class InvalidSavingsPlanError extends Error {
@@ -121,6 +128,7 @@ export function buildSavingsPlan(id: string, definition: SavingsPlanDefinition):
     accountIds,
     defaultAccountId: definition.accountId,
     archivedOn: definition.archivedOn ?? null,
+    plannedProjectId: definition.plannedProjectId ?? null,
   };
 }
 
@@ -354,6 +362,7 @@ export function editSavingsPlan(plan: SavingsPlan, edit: PlanEdit, movements: re
     accountId: edit.defaultAccountId,
     accountIds: edit.accountIds,
     archivedOn: null,
+    plannedProjectId: plan.plannedProjectId,
   });
 }
 
@@ -374,6 +383,7 @@ export function extendSavingsPlan(plan: SavingsPlan, extra: number, today: Calen
     accountId: plan.defaultAccountId,
     accountIds: plan.accountIds,
     archivedOn: plan.archivedOn,
+    plannedProjectId: plan.plannedProjectId,
   });
 }
 

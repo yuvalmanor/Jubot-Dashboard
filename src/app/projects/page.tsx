@@ -2,6 +2,7 @@ import type { Route } from "next";
 import Link from "next/link";
 
 import { AppHeader } from "@/components/app-header";
+import { Toaster } from "@/components/toast";
 import { loadAccounts } from "@/db/accounts";
 import { DatabaseNotConfiguredError } from "@/db/client";
 import { type Person, findPersonByEmail } from "@/db/people";
@@ -14,6 +15,7 @@ import {
   loadProjects,
 } from "@/db/projects";
 import { type Currency, format, ratio } from "@/domain/money/money";
+import { type PlannedProjectReading, readPlannedProject } from "@/domain/projects/planned-project";
 import { type ProjectReading, readProjects } from "@/domain/projects/projects";
 import { type Account, VALUE_BASIS_LABELS } from "@/domain/snapshot/snapshot";
 import { dateKey, dateOf, formatDate } from "@/domain/time/calendar-date";
@@ -21,6 +23,9 @@ import { requireHouseholdEmail } from "@/session";
 
 import { createProject } from "./actions";
 import { FIELD, Field, Notices, PRIMARY_BUTTON, Select, UnavailablePanel } from "./panels";
+import { NewPlannedProjectButton } from "./planned/dialogs";
+import { loadPlanning } from "./planned/load";
+import { FundingBar, ThreeFigures, sourceTitle } from "./planned/parts";
 
 export const dynamic = "force-dynamic";
 
@@ -74,6 +79,8 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
 
         {loaded.kind === "ok" ? (
           <>
+            <PlannedSection planned={loaded.planned} />
+
             {loaded.readings.length === 0 ? (
               <p className="rounded-card bg-surface shadow-card p-6 text-stone-500">
                 אין עדיין פרוייקטים. פרוייקט נפתח כאן, וכל הכסף שנכנס אליו נרשם כרגל מימון עם מקור.
@@ -88,6 +95,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
           <UnavailablePanel reason={loaded.reason} />
         )}
       </main>
+      <Toaster />
     </div>
   );
 }
@@ -100,17 +108,34 @@ type Loaded =
       person: Person | null;
       readings: readonly ProjectReading[];
       accounts: readonly Account[];
+      planned: readonly { reading: PlannedProjectReading; titles: ReadonlyMap<string, string> }[];
     }
   | { kind: "unavailable"; reason: string };
 
 async function loadPage(email: string): Promise<Loaded> {
   try {
-    const [person, projects, terms, accounts] = await Promise.all([
+    const [person, projects, terms, accounts, planning] = await Promise.all([
       findPersonByEmail(email),
       loadProjects(),
       loadDealTerms(),
       loadAccounts(),
+      loadPlanning(),
     ]);
+    const names = {
+      account: (id: string) => planning.context.accounts.find((account) => account.id === id)?.name ?? "—",
+      plan: (id: string) => planning.plans.find((plan) => plan.id === id)?.name ?? "—",
+    };
+    const planned = planning.plannedProjects.map((project) => {
+      const reading = readPlannedProject({
+        project,
+        sources: planning.sources,
+        plans: planning.plans,
+        movements: planning.movements,
+        taxRates: planning.taxRates,
+        rate: planning.rate,
+      });
+      return { reading, titles: new Map(reading.sources.map((source) => [source.source.id, sourceTitle(source.source, names)])) };
+    });
     const [legs, expenses, distributions, valuations] = await Promise.all([
       loadFundingLegs(projects),
       loadProjectExpenses(projects),
@@ -123,6 +148,7 @@ async function loadPage(email: string): Promise<Loaded> {
       person,
       readings: readProjects({ projects, legs, expenses, distributions, valuations, terms }),
       accounts,
+      planned,
     };
   } catch (error) {
     if (error instanceof DatabaseNotConfiguredError) {
@@ -130,6 +156,48 @@ async function loadPage(email: string): Promise<Loaded> {
     }
     return { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) };
   }
+}
+
+// --- בתכנון --------------------------------------------------------------------
+
+/**
+ * The Projects not yet made: each with its three figures and its bar. A Planned
+ * Project lives only here and on its own page — nothing on מיפוי, שווי נטו or the
+ * Annual Review reads it.
+ */
+function PlannedSection({ planned }: { planned: readonly { reading: PlannedProjectReading; titles: ReadonlyMap<string, string> }[] }) {
+  return (
+    <section aria-labelledby="planned-heading" data-planned-section="true">
+      <div className="flex items-center justify-between gap-2">
+        <h2 id="planned-heading" className="text-[13px] font-medium text-stone-500">
+          בתכנון
+        </h2>
+        <NewPlannedProjectButton />
+      </div>
+      {planned.length === 0 ? null : (
+        <ul className="mt-3 grid gap-3 sm:grid-cols-2">
+          {planned.map(({ reading, titles }) => (
+            <li key={reading.project.id} data-planned={reading.project.id}>
+              <Link
+                href={`/projects/planned/${reading.project.id}` as Route}
+                className="block rounded-card bg-surface p-4 shadow-card transition-shadow hover:shadow-md"
+              >
+                <p className="font-medium text-stone-900">
+                  <bdi>{reading.project.name}</bdi>
+                </p>
+                <div className="mt-2">
+                  <ThreeFigures reading={reading} size="small" />
+                </div>
+                <div className="mt-3">
+                  <FundingBar reading={reading} titles={titles} legend={false} />
+                </div>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
 }
 
 // --- the table ---------------------------------------------------------------

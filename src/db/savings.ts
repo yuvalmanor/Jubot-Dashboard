@@ -1,4 +1,5 @@
 import { isCurrency, money } from "@/domain/money/money";
+import { projectEarmarksOf } from "@/domain/projects/planned-project";
 import type {
   BalanceState,
   DepositOutcome,
@@ -7,6 +8,7 @@ import type {
   RecordedDeposit,
   UndoOutcome,
 } from "@/domain/savings/deposit";
+import type { ProjectEarmark } from "@/domain/savings/earmarks";
 import {
   SAVINGS_CURRENCY,
   type SavingsMovement,
@@ -19,6 +21,7 @@ import type { BalanceUpdate } from "@/domain/where-is-the-money/balance-history"
 import type { PositionUpdate } from "@/domain/where-is-the-money/position";
 
 import { type TransactionQuery, query, withTransaction } from "./client";
+import { loadFundingSources } from "./planned-projects";
 import { loadBalanceUpdates, loadMapPositions, loadPositionBalances } from "./where-is-the-money";
 
 /**
@@ -74,6 +77,7 @@ interface PlanRow extends Record<string, unknown> {
   archived_on: string | null;
   account_id: string | null;
   account_ids: string[] | null;
+  planned_project_id: string | null;
 }
 
 /** Every plan, archived ones included, oldest first. */
@@ -83,6 +87,7 @@ export async function loadSavingsPlans(run: TransactionQuery = query): Promise<r
             p.target_minor::text as target_minor, p.months,
             to_char(p.start_month, 'YYYY-MM-DD') as start_month,
             to_char(p.archived_on, 'YYYY-MM-DD') as archived_on,
+            p.planned_project_id,
             a.account_id,
             (select array_agg(o.account_id::text order by o.is_default desc, o.account_id)
                from savings_plan_accounts o where o.plan_id = p.id) as account_ids
@@ -104,6 +109,7 @@ export async function loadSavingsPlans(run: TransactionQuery = query): Promise<r
       accountId: row.account_id,
       accountIds: row.account_ids ?? [],
       archivedOn: row.archived_on === null ? null : parseDateKey(row.archived_on),
+      plannedProjectId: row.planned_project_id,
     });
   });
 }
@@ -135,30 +141,40 @@ async function insertMovement(run: TransactionQuery, movement: SavingsMovement):
   );
 }
 
+/** Write a plan, its Accounts and its opening figure inside a transaction the caller holds. */
+export async function insertSavingsPlanIn(
+  run: TransactionQuery,
+  plan: SavingsPlan,
+  createdOn: CalendarDate,
+  movements: readonly SavingsMovement[] = [],
+): Promise<void> {
+  await run(
+    `insert into savings_plans
+       (id, name, monthly_minor, currency, target_minor, months, start_month, created_on, planned_project_id)
+     values ($1, $2, $3, $4, $5, $6, $7::date, $8::date, $9)`,
+    [
+      plan.id,
+      plan.name,
+      plan.monthly?.minorUnits ?? null,
+      SAVINGS_CURRENCY,
+      plan.target?.minorUnits ?? null,
+      plan.months,
+      dateKey(firstDayOf(plan.startMonth)),
+      dateKey(createdOn),
+      plan.plannedProjectId,
+    ],
+  );
+  await writePlanAccounts(run, plan);
+  for (const movement of movements) await insertMovement(run, movement);
+}
+
 /** A plan, its Accounts and its opening figure arrive together or not at all. */
 export async function insertSavingsPlan(
   plan: SavingsPlan,
   createdOn: CalendarDate,
   movements: readonly SavingsMovement[] = [],
 ): Promise<void> {
-  await withTransaction(async (run) => {
-    await run(
-      `insert into savings_plans (id, name, monthly_minor, currency, target_minor, months, start_month, created_on)
-       values ($1, $2, $3, $4, $5, $6, $7::date, $8::date)`,
-      [
-        plan.id,
-        plan.name,
-        plan.monthly?.minorUnits ?? null,
-        SAVINGS_CURRENCY,
-        plan.target?.minorUnits ?? null,
-        plan.months,
-        dateKey(firstDayOf(plan.startMonth)),
-        dateKey(createdOn),
-      ],
-    );
-    await writePlanAccounts(run, plan);
-    for (const movement of movements) await insertMovement(run, movement);
-  });
+  await withTransaction((run) => insertSavingsPlanIn(run, plan, createdOn, movements));
 }
 
 /**
@@ -174,15 +190,20 @@ export async function updateSavingsPlan(
     const plan = (await loadSavingsPlans(run)).find((candidate) => candidate.id === planId);
     if (plan === undefined) return null;
     const edited = decide(plan, await loadSavingsMovements(run));
-    await run(
-      `update savings_plans
-          set name = $2, monthly_minor = $3, target_minor = $4, months = $5
-        where id = $1`,
-      [edited.id, edited.name, edited.monthly?.minorUnits ?? null, edited.target?.minorUnits ?? null, edited.months],
-    );
-    await writePlanAccounts(run, edited);
+    await writeSavingsPlanEdit(run, edited);
     return edited;
   });
+}
+
+/** A plan's own fields and its Accounts, inside a transaction the caller holds. */
+export async function writeSavingsPlanEdit(run: TransactionQuery, edited: SavingsPlan): Promise<void> {
+  await run(
+    `update savings_plans
+        set name = $2, monthly_minor = $3, target_minor = $4, months = $5
+      where id = $1`,
+    [edited.id, edited.name, edited.monthly?.minorUnits ?? null, edited.target?.minorUnits ?? null, edited.months],
+  );
+  await writePlanAccounts(run, edited);
 }
 
 /**
@@ -441,10 +462,11 @@ export interface PlanMovementWrite {
   readonly archive: { readonly planId: string; readonly on: CalendarDate } | null;
 }
 
-/** What `decide` is handed: the plans, their movements and the balances, all read inside the transaction. */
+/** What `decide` is handed: the plans, their movements, the Planned Projects' Earmarks and the balances, all read inside the transaction. */
 export interface PlanMovementState {
   readonly plans: readonly SavingsPlan[];
   readonly movements: readonly SavingsMovement[];
+  readonly projectEarmarks: readonly ProjectEarmark[];
   readonly balances: BalanceState;
 }
 
@@ -459,6 +481,7 @@ export async function writePlanMovements(decide: (state: PlanMovementState) => P
     const write = decide({
       plans: await loadSavingsPlans(run),
       movements: await loadSavingsMovements(run),
+      projectEarmarks: projectEarmarksOf(await loadFundingSources(run)),
       balances: await loadBalanceState(run),
     });
     for (const update of write.balances) await writeBalance(run, update);

@@ -26,7 +26,7 @@ export function EarmarkBar({
   label,
 }: {
   breakdown: FundBreakdown;
-  /** The owner's name for each Earmark, by plan id. */
+  /** The owner's name for each Earmark, by plan or Planned Project id. */
   names: ReadonlyMap<string, string>;
   label: string;
 }) {
@@ -35,8 +35,8 @@ export function EarmarkBar({
   const width = (amount: Money) => (whole === 0 ? 0 : (toMajorUnits(amount) / whole) * 100);
   const segments = [
     ...earmarks.map((earmark, index) => ({
-      key: earmark.planId,
-      name: names.get(earmark.planId) ?? "—",
+      key: earmark.ownerId,
+      name: names.get(earmark.ownerId) ?? "—",
       amount: earmark.amount,
       hue: EARMARK_HUES[index % EARMARK_HUES.length],
     })),

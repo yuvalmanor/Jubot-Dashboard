@@ -291,12 +291,13 @@ export async function assignFreeAction(accountId: string, form: FormData): Promi
     const account = accounts.find((candidate) => candidate.id === accountId);
     if (account === undefined) throw new EarmarkRefusedError("הקרן אינה קיימת");
     const today = dateOf(new Date());
-    await writePlanMovements(({ plans, movements, balances }) => {
+    await writePlanMovements(({ plans, movements, projectEarmarks, balances }) => {
       const plan = plans.find((candidate) => candidate.id === planId);
       if (plan === undefined) throw new EarmarkRefusedError("התוכנית אינה קיימת");
       const balance = balanceOn(account, balances.updates, today, balances.positions);
       if (balance === null) throw new EarmarkRefusedError(`ל${account.name} אין יתרה`);
-      const breakdown = fundBreakdown(balance.amount, earmarksIn(accountId, movements));
+      // A Planned Project's claim is not פנוי either.
+      const breakdown = fundBreakdown(balance.amount, earmarksIn(accountId, movements, projectEarmarks));
       const assignment = assignFree({ id: crypto.randomUUID(), plan, accountId, amount, on: today }, breakdown);
       return { movements: [assignment], rows: [], balances: [], archive: null };
     });

@@ -6,6 +6,7 @@ import { EarmarkBar } from "@/components/earmark-bar";
 import { DatabaseNotConfiguredError } from "@/db/client";
 import type { DatedRate } from "@/db/money-settings";
 import { type Person, findPersonByEmail, listPeople } from "@/db/people";
+import { loadFundingSources, loadPlannedProjects } from "@/db/planned-projects";
 import { loadFundingLegs, loadProjectValuations, loadProjects } from "@/db/projects";
 import { loadRsuRecords } from "@/db/rsu";
 import { loadSavingsMovements, loadSavingsPlans } from "@/db/savings";
@@ -20,6 +21,7 @@ import {
   loadStandingContributions,
   loadUsdRateHistory,
 } from "@/db/where-is-the-money";
+import { plannedEarmarkName, projectEarmarksOf } from "@/domain/projects/planned-project";
 import { type FundBreakdown, earmarkedFunds } from "@/domain/savings/earmarks";
 import {
   type Currency,
@@ -255,8 +257,22 @@ async function loadPage(
     }
     const now = new Date();
     const today = dateOf(now);
-    const [people, accounts, updates, positions, positionUpdates, projects, settings, rsuRecords, rate, standing, plans, movements] =
-      await Promise.all([
+    const [
+      people,
+      accounts,
+      updates,
+      positions,
+      positionUpdates,
+      projects,
+      settings,
+      rsuRecords,
+      rate,
+      standing,
+      plans,
+      movements,
+      plannedProjects,
+      fundingSources,
+    ] = await Promise.all([
         listPeople(),
         loadMapAccounts(),
         loadBalanceUpdates(),
@@ -269,6 +285,8 @@ async function loadPage(
         loadStandingContributions(),
         loadSavingsPlans(),
         loadSavingsMovements(),
+        loadPlannedProjects(),
+        loadFundingSources(),
       ]);
     // Read after today's rate, which reading it may just have stored.
     const [legs, valuations, totalCosts, rates] = await Promise.all([
@@ -283,9 +301,15 @@ async function loadPage(
     const carried = accountsCarriedByLines({ projects, rsuAccountId: settings.rsuAccountId });
     const history = { positions, updates: positionUpdates };
     const funds = new Map(
-      earmarkedFunds({ accounts, updates, positions: history, plans, movements, today }).map((fund) => [fund.account.id, fund.breakdown]),
+      // A Planned Project is on מיפוי only as its Earmark on a fund's bar, which moves no figure.
+      earmarkedFunds({ accounts, updates, positions: history, plans, movements, projectEarmarks: projectEarmarksOf(fundingSources), today }).map(
+        (fund) => [fund.account.id, fund.breakdown],
+      ),
     );
-    const planNames = new Map(plans.map((plan) => [plan.id, plan.name]));
+    const planNames = new Map([
+      ...plans.map((plan): [string, string] => [plan.id, plan.name]),
+      ...plannedProjects.map((project): [string, string] => [project.id, plannedEarmarkName(project.name)]),
+    ]);
     const rows: Row[] = typedAccounts(accounts.filter(isListed), carried).map((account) => {
       const balance = balanceOn(account, updates, today, history);
       const typedToday = updates.find((update) => update.accountId === account.id && datesEqual(update.on, today));

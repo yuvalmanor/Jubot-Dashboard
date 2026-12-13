@@ -16,6 +16,10 @@
  *
  * Neither is stored. An Account with Positions is not split into Earmarks: a
  * brokerage Account moves with the market, and would read חסר on every dip.
+ *
+ * A Planned Project holds an Earmark too: a fund-withdrawal Funding Source is the
+ * Project's claim on that fund, so the money it will draw no longer reads as פנוי.
+ * It is the source's amount, never derived from movements.
  */
 
 import { type Money, add, compare, isNegative, isZero, negate, subtract, zero } from "@/domain/money/money";
@@ -33,29 +37,58 @@ export class EarmarkRefusedError extends Error {
   }
 }
 
+/** Who an Earmark belongs to: a Savings Plan, or a Planned Project. */
+export type EarmarkOwner = "plan" | "planned_project";
+
 /** One owner's claim on a fund. */
 export interface Earmark {
-  readonly planId: string;
+  readonly owner: EarmarkOwner;
+  /** The plan's or the Planned Project's id. */
+  readonly ownerId: string;
+  readonly amount: Money;
+}
+
+/** A Planned Project's claim on one fund: its fund-withdrawal source's amount. */
+export interface ProjectEarmark {
+  readonly plannedProjectId: string;
+  readonly accountId: string;
   readonly amount: Money;
 }
 
 /**
- * Every plan's Earmark in one Account, in the order the plans first moved money
- * there. A plan that holds nothing there is left out.
+ * Every Earmark in one Account: each plan's, in the order the plans first moved
+ * money there, then each Planned Project's. An owner that holds nothing there is
+ * left out.
  */
-export function earmarksIn(accountId: string, movements: readonly SavingsMovement[]): readonly Earmark[] {
+export function earmarksIn(
+  accountId: string,
+  movements: readonly SavingsMovement[],
+  projectEarmarks: readonly ProjectEarmark[] = [],
+): readonly Earmark[] {
   const byPlan = new Map<string, Money>();
   for (const movement of movements) {
     if (movement.accountId !== accountId) continue;
     const before = byPlan.get(movement.planId);
     byPlan.set(movement.planId, before === undefined ? movement.amount : add(before, movement.amount));
   }
-  return [...byPlan.entries()].filter(([, amount]) => !isZero(amount)).map(([planId, amount]) => ({ planId, amount }));
+  const byProject = new Map<string, Money>();
+  for (const earmark of projectEarmarks) {
+    if (earmark.accountId !== accountId) continue;
+    const before = byProject.get(earmark.plannedProjectId);
+    byProject.set(earmark.plannedProjectId, before === undefined ? earmark.amount : add(before, earmark.amount));
+  }
+  const of = (owner: EarmarkOwner) => ([ownerId, amount]: [string, Money]): Earmark => ({ owner, ownerId, amount });
+  return [
+    ...[...byPlan.entries()].filter(([, amount]) => !isZero(amount)).map(of("plan")),
+    ...[...byProject.entries()].filter(([, amount]) => !isZero(amount)).map(of("planned_project")),
+  ];
 }
 
 /** One plan's Earmark in one Account: nothing when it holds nothing there. */
 export function earmarkOf(planId: string, accountId: string, movements: readonly SavingsMovement[]): Money | null {
-  return earmarksIn(accountId, movements).find((earmark) => earmark.planId === planId)?.amount ?? null;
+  return (
+    earmarksIn(accountId, movements).find((earmark) => earmark.owner === "plan" && earmark.ownerId === planId)?.amount ?? null
+  );
 }
 
 /** A fund as one bar: its Earmarks, then פנוי or חסר. */
@@ -111,8 +144,8 @@ export interface EarmarkedFund {
 }
 
 /**
- * Every fund a plan — running or withdrawn — deposits into or holds money in, with
- * its bar: "לפי קרן" on חסכונות, and the bar under a fund opened on מיפוי. A fund a
+ * Every fund a plan — running or withdrawn — deposits into or holds money in, or a
+ * Planned Project draws from, with its bar: "לפי קרן" on חסכונות, and the bar under a fund opened on מיפוי. A fund a
  * withdrawn plan used stays, so what its Withdrawal left behind shows as פנוי. An
  * Account updated through Positions is left out: it is not split into Earmarks. A
  * fund with no balance stated reads as nought, so what is earmarked in it reads as
@@ -124,12 +157,14 @@ export function earmarkedFunds(input: {
   readonly positions: PositionHistory;
   readonly plans: readonly SavingsPlan[];
   readonly movements: readonly SavingsMovement[];
+  /** The Planned Projects' claims: their fund-withdrawal sources. */
+  readonly projectEarmarks?: readonly ProjectEarmark[];
   readonly today: CalendarDate;
 }): readonly EarmarkedFund[] {
   const named = new Set(input.plans.flatMap((plan) => plan.accountIds));
   return input.accounts.flatMap((account) => {
     if (positionsOf(input.positions.positions, account.id).length > 0) return [];
-    const earmarks = earmarksIn(account.id, input.movements);
+    const earmarks = earmarksIn(account.id, input.movements, input.projectEarmarks);
     if (earmarks.length === 0 && (!named.has(account.id) || account.closedOn !== null)) return [];
     const balance = balanceOn(account, input.updates, input.today, input.positions)?.amount ?? zero(account.currency);
     return [{ account, breakdown: fundBreakdown(balance, earmarks) }];

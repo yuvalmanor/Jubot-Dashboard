@@ -170,6 +170,30 @@ figure typed on the Project. It is what מיפוי shows for a Project until a V
 stated. It is not derived from the Pot's Expenses.
 _Avoid_: purchase price (only part of it), cost basis
 
+**Planned Project** (פרויקט בתכנון):
+A Project before צור פרויקט: a name, the currency it will be run in, and what it needs —
+CGM 3, $150,000. It reads three figures, **needed, covered, missing**, and one bar coloured
+by its Funding Sources. Every source not in its currency reads in it at today's שער
+יציג, marked "לפי שער היום"; without a rate such a source is counted nowhere, never at a
+rate nobody named. It lives in its own table and is shown only on פרויקטים ונכסים under
+"בתכנון" and on its own page: nothing on מיפוי, שווי נטו or the Annual Review reads it, so
+a plan never inflates what the household owns. Its only trace elsewhere is the Earmark a
+fund-withdrawal source puts on a fund's bar, which moves no figure.
+_Avoid_: scenario, deal, pipeline, draft project
+
+**Funding Source** (מקור מימון):
+The future-tense Funding Leg: a kind, an amount in its own currency, and what the kind
+names — no rate, since nothing has been converted yet. Five kinds:
+- **Savings Plan** — creates a real plan, linked to the Planned Project ("10,000 × 5" is
+  a plan with a 50,000 target); what it brings is the plan's own target, and the page
+  shows what it has saved so far.
+- **Fund withdrawal** — a fund and an amount: the Planned Project's Earmark there, no
+  more than the fund's פנוי.
+- **RSU** — one of the two RSU lines on מיפוי ("עברו שנתיים" by default) and a gross
+  amount up to that line's value; it brings the amount less that line's tax rate, once.
+- **Loan** (a lender) and **other**.
+_Avoid_: leg (a Funding Leg is what a source becomes at צור פרויקט), tranche
+
 **Pot** (קופה):
 The capital inside one Project, in the one currency that Project is run in. It has a
 balance, it is filled and drained, and it is closed: it cannot go below zero and cannot be
@@ -210,14 +234,17 @@ and nothing is wrong when they do.
 _Avoid_: holding, allocation, asset
 
 **Earmark** (ייעוד):
-A Savings Plan's claim on money inside one fund — קרן חירום's 120,000₪ of the איילון fund.
+A Savings Plan's or a Planned Project's claim on money inside one fund — קרן חירום's
+120,000₪ of the איילון fund.
 Answers "what is this money promised to". It is derived, never typed: the sum of the plan's
 movements in that fund — its Deposits, Withdrawals, assignments of פנוי, releases and
 opening figure. A plan spread over two funds holds one Earmark in each, and what it has
 saved is their sum. A fund reads as one bar split into its Earmarks plus **פנוי** or
 **חסר**. Unlike a Position, an Earmark can be *underfunded*, and that is a meaningful
 state. An Account updated through Positions is not split into Earmarks: it moves with the
-market. (A Planned Project's Earmark joins it in a later phase.)
+market. A Planned Project's Earmark is its fund-withdrawal Funding Source — typed, not
+derived — and reads on the bar as "CGM 3 · בתכנון"; it is claimed out of פנוי like an
+assignment, and goes back to פנוי when the source or the Planned Project is removed.
 _Avoid_: goal, target, reserve, allocation
 
 **פנוי / חסר**:
@@ -247,7 +274,10 @@ passed, whichever is first, and leaves החודש; a plan whose period ended sho
 reads **הסתיים · 100,000 מתוך 120,000**, to be extended or withdrawn. A **Withdrawal**
 moves it to the archive. It is editable at any time without touching past movements.
 Deleting a plan drops it and its movements; the balances its Deposits and Withdrawals wrote
-stay, so its money stays where it is, no longer any plan's. In shekels only.
+stay, so its money stays where it is, no longer any plan's. In shekels only. A plan created
+by a Planned Project's Funding Source is linked to it and tagged **פרויקט**: it is in
+החודש like any other, but has no Withdrawal of its own — its money is spent through the
+Project. Deleting the Planned Project makes it an ordinary plan that keeps its money.
 _Avoid_: goal, allocation, scenario; **Saving** (חיסכון) is `הכנסות − הוצאות` and appears
 beside it only as "נחסך לפי המאזן"
 
@@ -268,6 +298,7 @@ read it as a loss. Whatever an Earmark has left is released to פנוי — a ca
 110,000 out of 120,000 leaves 10,000 visibly free — and the plan moves to the archive. No
 more than the plan's Earmark leaves a fund (פנוי is assigned first), and no fund goes below
 nought. A brokerage Account is released, never paid out of: selling is typed on מיפוי.
+A plan saving for a Planned Project is never withdrawn on its own.
 _Avoid_: spend, payout, redemption
 
 ### Equity
@@ -295,6 +326,7 @@ _Avoid_: before, immature, unvested (unvested is a different thing entirely)
 - An **Annual Review** freezes one year's unrecomputable facts; its מאזן figures stay live
 - A **Savings Plan** deposits into one or more funds, or one brokerage **Account**; each **Deposit** comes out of the one עו"ש
 - A **Savings Plan** holds one **Earmark** per fund it has money in; a fund's balance is its **Earmarks** plus **פנוי**, or less **חסר**
+- A **Planned Project** has **Funding Sources**; a fund-withdrawal source is its **Earmark** on that fund, and a Savings Plan source is a **Savings Plan** linked to it
 
 ## Example dialogue
 
