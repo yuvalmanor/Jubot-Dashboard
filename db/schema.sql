@@ -873,11 +873,14 @@ $do$;
 
 -- תוכנית חיסכון — a monthly intention with a home. Shekels only: a Deposit moves
 -- money out of the עו"ש and converts nothing. A plan starts in the month it was
--- created (`start_month`, always the 1st). Archiving is a lifespan, never a delete.
+-- created (`start_month`, always the 1st). A Withdrawal archives a plan; deleting
+-- one drops its movements and keeps the dated balances they wrote, so its money
+-- stays in the fund as פנוי. A plan without a monthly amount (`monthly_minor` null)
+-- asks for nothing in החודש.
 create table if not exists savings_plans (
   id            uuid    primary key default gen_random_uuid(),
   name          text    not null,
-  monthly_minor bigint  not null check (monthly_minor > 0),
+  monthly_minor bigint  check (monthly_minor > 0),
   currency      text    not null check (currency = 'ILS'),
   target_minor  bigint  check (target_minor > 0),
   months        integer check (months between 1 and 120),
@@ -919,6 +922,9 @@ create table if not exists savings_movements (
 );
 
 create index if not exists savings_movements_plan_idx on savings_movements (plan_id);
+
+-- Before this, every plan had a monthly amount.
+alter table savings_plans alter column monthly_minor drop not null;
 
 -- What a movement did to the dated balances: one row per balance row it added to —
 -- the fund's (or each Position's) and the עו"ש's. `row_created` says whether the

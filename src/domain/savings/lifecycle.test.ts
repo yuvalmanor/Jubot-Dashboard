@@ -205,7 +205,7 @@ describe("an opening figure", () => {
       "emergency",
       { name: "קרן חירום", monthly: ILS(2_000), startMonth: calendarMonth(2025, 1), accountId: "ayalon" },
       day(12, 13),
-      { id: "open-1", amount: ILS(140_000) },
+      [{ id: "open-1", accountId: "ayalon", amount: ILS(140_000) }],
     );
     expect(movements).toEqual([
       { id: "open-1", planId: "emergency", kind: "opening", accountId: "ayalon", on: day(1, 1, 2025), amount: ILS(140_000) },
@@ -227,8 +227,72 @@ describe("an opening figure", () => {
       "x",
       { ...definition, target: ILS(120_000), startMonth: calendarMonth(2026, 12) },
       day(12, 13),
-      { id: "o", amount: ILS(60_000) },
+      [{ id: "o", accountId: "migdal", amount: ILS(60_000) }],
     );
     expect(planCard(target.plan, target.movements, day(12, 13))).toMatchObject({ saved: ILS(60_000), progress: 0.5 });
+  });
+
+  it("is given per fund, and each fund it names becomes one of the plan's", () => {
+    // 30,000 already in מור; the rest is saved into איילון from now on.
+    const { plan, movements } = createSavingsPlan(
+      "car",
+      { name: "רכב", monthly: ILS(5_000), target: ILS(100_000), months: 14, startMonth: calendarMonth(2026, 12), accountId: "ayalon" },
+      day(12, 13),
+      [{ id: "o-mor", accountId: "mor", amount: ILS(30_000) }],
+    );
+    expect(plan.accountIds).toEqual(["ayalon", "mor"]);
+    expect(plan.defaultAccountId).toBe("ayalon");
+    expect(movements.map((movement) => [movement.accountId, movement.amount])).toEqual([["mor", ILS(30_000)]]);
+    expect(planCard(plan, movements, day(12, 13)).split).toEqual([{ accountId: "mor", amount: ILS(30_000) }]);
+  });
+
+  it("refuses the same fund twice, and leaves an empty row out", () => {
+    const definition = { name: "רכב", startMonth: calendarMonth(2026, 12), accountId: "ayalon" };
+    expect(() =>
+      createSavingsPlan("x", definition, day(12, 13), [
+        { id: "a", accountId: "mor", amount: ILS(1_000) },
+        { id: "b", accountId: "mor", amount: ILS(2_000) },
+      ]),
+    ).toThrow(InvalidSavingsPlanError);
+    const empty = createSavingsPlan("x", definition, day(12, 13), [{ id: "a", accountId: "mor", amount: ILS(0) }]);
+    expect(empty.movements).toEqual([]);
+    expect(empty.plan.accountIds).toEqual(["ayalon"]);
+  });
+});
+
+describe("a plan without a monthly amount", () => {
+  it("is whole from the start when what was already saved reaches its target", () => {
+    // קרן חירום: 120,000 of 120,000, all of it already in איילון.
+    const { plan, movements } = createSavingsPlan(
+      "emergency",
+      { name: "קרן חירום", target: ILS(120_000), startMonth: calendarMonth(2026, 12), accountId: "ayalon" },
+      day(12, 13),
+      [{ id: "o", accountId: "ayalon", amount: ILS(120_000) }],
+    );
+    expect(plan.monthly).toBeNull();
+    expect(planStatus(plan, movements, day(12, 13))).toBe("completed");
+    expect(paceShortfall(plan, movements, day(12, 13))).toBeNull();
+  });
+
+  it("is never behind, having no pace to keep", () => {
+    const { plan } = createSavingsPlan(
+      "trip",
+      { name: "חופשה", target: ILS(20_000), months: 6, startMonth: calendarMonth(2026, 8), accountId: "ayalon" },
+      day(8, 1),
+    );
+    expect(paceShortfall(plan, [], day(12, 13))).toBeNull();
+    expect(planCard(plan, [], day(12, 13)).behind).toBeNull();
+  });
+
+  it("can be edited to one without a monthly amount, and back", () => {
+    const { plan } = createSavingsPlan(
+      "car",
+      { name: "רכב", monthly: ILS(5_000), startMonth: calendarMonth(2026, 12), accountId: "ayalon" },
+      day(12, 13),
+    );
+    const edit = { name: "רכב", target: null, months: null, accountIds: ["ayalon"], defaultAccountId: "ayalon" };
+    const none = editSavingsPlan(plan, { ...edit, monthly: null }, []);
+    expect(none.monthly).toBeNull();
+    expect(editSavingsPlan(none, { ...edit, monthly: ILS(3_000) }, []).monthly).toEqual(ILS(3_000));
   });
 });

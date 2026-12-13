@@ -33,7 +33,7 @@ import type { BalanceUpdate } from "@/domain/where-is-the-money/balance-history"
 import { positionsOf } from "@/domain/where-is-the-money/position";
 
 import { type BalanceState, type MovementRow, accountRows, addToDay } from "./deposit";
-import { type SavingsMovement, type SavingsPlan, splitByAccount } from "./savings-plan";
+import { SAVINGS_CURRENCY, type SavingsMovement, type SavingsPlan, splitByAccount } from "./savings-plan";
 
 export class WithdrawalRefusedError extends Error {
   constructor(message: string) {
@@ -86,7 +86,7 @@ export function withdraw(
   state: BalanceState,
 ): WithdrawalOutcome {
   const { plan, on } = request;
-  const currency = plan.monthly.currency;
+  const currency = SAVINGS_CURRENCY;
   if (plan.archivedOn !== null) throw new WithdrawalRefusedError(`${plan.name} כבר נמשכה`);
 
   const earmarks = splitByAccount(plan, movements);

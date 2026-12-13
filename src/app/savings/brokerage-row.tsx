@@ -17,8 +17,8 @@ export function BrokerageFields({
   disabled,
 }: {
   planId: string;
-  /** The plan's monthly amount, in minor units. */
-  monthly: number;
+  /** The plan's monthly amount, in minor units, or null for a plan without one. */
+  monthly: number | null;
   positions: readonly { id: string; name: string; balance: string | null; hint: string | null }[];
   disabled: boolean;
 }) {
@@ -85,8 +85,13 @@ export function BrokerageFields({
           <span className="text-red-700">סכום לא תקין</span>
         ) : (
           <>
-            <bdi className="font-medium text-stone-900">{format(total, { withMinorUnits: false })}</bdi> מתוך{" "}
-            <bdi>{format(money(monthly, "ILS"), { withMinorUnits: false })}</bdi>
+            <bdi className="font-medium text-stone-900">{format(total, { withMinorUnits: false })}</bdi>
+            {monthly === null ? null : (
+              <>
+                {" "}
+                מתוך <bdi>{format(money(monthly, "ILS"), { withMinorUnits: false })}</bdi>
+              </>
+            )}
           </>
         )}
       </p>

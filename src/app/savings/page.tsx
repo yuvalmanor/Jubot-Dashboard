@@ -1,8 +1,6 @@
-import type { Route } from "next";
-import Link from "next/link";
-
 import { AppHeader } from "@/components/app-header";
 import { EarmarkBar } from "@/components/earmark-bar";
+import { Toaster } from "@/components/toast";
 import { loadCategories } from "@/db/categories";
 import { DatabaseNotConfiguredError } from "@/db/client";
 import { loadLedger } from "@/db/ledger";
@@ -12,30 +10,37 @@ import { loadDeposits, loadSavingsMovements, loadSavingsPlans, loadSourceAccount
 import { loadHouseholdSettings } from "@/db/settings";
 import { loadBalanceUpdates, loadMapAccounts, loadMapPositions, loadPositionBalances } from "@/db/where-is-the-money";
 import { HOUSEHOLD_SCOPE, availableToMove } from "@/domain/ledger/ledger-analytics";
-import { format, isNegative, isZero, negate, toDecimalString } from "@/domain/money/money";
+import { type Money, format, isNegative, isZero, negate, toDecimalString } from "@/domain/money/money";
 import { type RecordedDeposit, canUndo, sourceAfter } from "@/domain/savings/deposit";
 import { type EarmarkedFund, earmarkedFunds } from "@/domain/savings/earmarks";
-import { type PlanCard, type SavingsMovement, type SavingsPlan, isArchived, planCard } from "@/domain/savings/savings-plan";
+import {
+  type MovementKind,
+  type PlanCard,
+  type SavingsMovement,
+  type SavingsPlan,
+  isArchived,
+  planCard,
+  splitByAccount,
+} from "@/domain/savings/savings-plan";
 import { type MonthRow, type TheMonth, readTheMonth } from "@/domain/savings/the-month";
 import { type CalendarDate, dateOf, formatDate, monthContaining } from "@/domain/time/calendar-date";
 import { formatMonth, monthKey } from "@/domain/time/calendar-month";
 import type { MapAccount } from "@/domain/where-is-the-money/account";
+import { positionsOf } from "@/domain/where-is-the-money/position";
 import { requireHouseholdEmail } from "@/session";
 
 import {
   assignFreeAction,
   confirmDeposits,
-  createPlan,
   setSourceAccount,
   undoDepositAction,
   updateSourceBalance,
 } from "./actions";
 import { BrokerageFields } from "./brokerage-row";
 import { planAccounts, sourceCandidates } from "./eligible";
+import { type FundOption, type PlanView, NewPlanButton, PlanActions } from "./plan-dialogs";
 import {
-  Field,
   Figure,
-  INPUT,
   Notices,
   PlanFigures,
   PrimaryButton,
@@ -55,13 +60,13 @@ type Loaded =
       today: CalendarDate;
       month: TheMonth;
       movements: readonly SavingsMovement[];
-      plans: readonly { plan: SavingsPlan; card: PlanCard }[];
-      archived: readonly SavingsPlan[];
+      plans: readonly { plan: SavingsPlan; card: PlanCard; view: PlanView; funds: readonly FundOption[] }[];
+      archived: readonly { plan: SavingsPlan; card: PlanCard; view: PlanView; funds: readonly FundOption[] }[];
+      offered: readonly FundOption[];
       funds: readonly EarmarkedFund[];
       accountNames: ReadonlyMap<string, string>;
       planNames: ReadonlyMap<string, string>;
       sources: readonly MapAccount[];
-      planAccounts: readonly MapAccount[];
     }
   | { kind: "unavailable"; reason: string };
 
@@ -101,19 +106,34 @@ async function loadPage(email: string): Promise<Loaded> {
       ledger: availableToMove(ledger, categories, HOUSEHOLD_SCOPE, monthContaining(today), "ILS"),
     });
 
+    const accountName = (id: string) => accounts.find((account) => account.id === id)?.name ?? "—";
+    const fundOption = (account: MapAccount): FundOption => ({
+      id: account.id,
+      name: account.name,
+      brokerage: positionsOf(positions, account.id).length > 0,
+    });
+    const offered = planAccounts(context).map(fundOption);
+    const shown = (plan: SavingsPlan) => {
+      const card = planCard(plan, movements, today);
+      // A plan's own funds stay choosable in its edit even if no longer offered for a new plan.
+      const own = plan.accountIds.flatMap((id) => accounts.filter((account) => account.id === id)).map(fundOption);
+      const funds = [...own, ...offered.filter((option) => !plan.accountIds.includes(option.id))];
+      return { plan, card, view: planView(plan, card, movements, accountName), funds };
+    };
+
     return {
       kind: "ok",
       person,
       today,
       month: reading,
       movements,
-      plans: plans.filter((plan) => !isArchived(plan)).map((plan) => ({ plan, card: planCard(plan, movements, today) })),
-      archived: plans.filter(isArchived),
+      plans: plans.filter((plan) => !isArchived(plan)).map(shown),
+      archived: plans.filter(isArchived).map(shown),
+      offered,
       funds: earmarkedFunds({ accounts, updates, positions: { positions, updates: positionUpdates }, plans, movements, today }),
       accountNames: new Map(accounts.map((account) => [account.id, account.name])),
       planNames: new Map(plans.map((plan) => [plan.id, plan.name])),
       sources: sourceCandidates(context),
-      planAccounts: planAccounts(context),
     };
   } catch (error) {
     if (error instanceof DatabaseNotConfiguredError) {
@@ -154,13 +174,18 @@ export default async function SavingsPage({
             ) : (
               <MonthSection month={loaded.month} today={loaded.today} movements={loaded.movements} />
             )}
-            <PlansSection plans={loaded.plans} accountNames={loaded.accountNames} />
+            <PlansSection
+              plans={loaded.plans}
+              accountNames={loaded.accountNames}
+              offered={loaded.offered}
+              thisMonth={monthKey(monthContaining(loaded.today))}
+            />
             <FundsSection funds={loaded.funds} plans={loaded.plans.map(({ plan }) => plan)} planNames={loaded.planNames} />
-            <NewPlan accounts={loaded.planAccounts} today={loaded.today} />
             <ArchiveSection plans={loaded.archived} />
           </>
         )}
       </main>
+      <Toaster />
     </div>
   );
 }
@@ -350,7 +375,8 @@ function DepositRow({
             <input
               name={`amount:${row.plan.id}`}
               inputMode="decimal"
-              defaultValue={toDecimalString(row.defaultAmount)}
+              defaultValue={row.defaultAmount === null ? "" : toDecimalString(row.defaultAmount)}
+              placeholder="סכום"
               aria-label={`הפקדה ל${row.plan.name}`}
               className="tabular w-32 rounded-md border border-stone-300 px-2 py-1 text-left text-sm disabled:bg-stone-100"
             />
@@ -369,7 +395,7 @@ function DepositRow({
         <>
           <BrokerageFields
             planId={row.plan.id}
-            monthly={row.plan.monthly.minorUnits}
+            monthly={row.plan.monthly?.minorUnits ?? null}
             disabled={!ready}
             positions={row.positions.map((field) => ({
               id: field.position.id,
@@ -433,50 +459,101 @@ function RowButton({ planId }: { planId: string }) {
 
 // --- plans ---------------------------------------------------------------------------
 
-function planHref(plan: SavingsPlan): Route {
-  return `/savings/${plan.id}` as Route;
+const KIND_LABELS: Record<MovementKind, string> = {
+  deposit: "הפקדה",
+  withdrawal: "משיכה",
+  assignment: "שיוך מהפנוי",
+  release: "שוחרר לפנוי",
+  opening: "כבר נחסך",
+};
+
+/** A figure as a field shows it: "5000", not "5000.00". */
+function plain(amount: Money): string {
+  return toDecimalString(amount).replace(/\.0+$/, "");
+}
+
+/** What a plan's dialogs need, as plain strings: they run in the browser. */
+function planView(
+  plan: SavingsPlan,
+  card: PlanCard,
+  movements: readonly SavingsMovement[],
+  accountName: (id: string) => string,
+): PlanView {
+  return {
+    id: plan.id,
+    name: plan.name,
+    monthly: plan.monthly === null ? "" : plain(plan.monthly),
+    target: plan.target === null ? "" : plain(plan.target),
+    months: plan.months === null ? "" : String(plan.months),
+    accountIds: plan.accountIds,
+    defaultAccountId: plan.defaultAccountId,
+    status: card.status,
+    holdings: splitByAccount(plan, movements)
+      .filter((share) => !isNegative(share.amount))
+      .map((share) => ({ accountId: share.accountId, amount: plain(share.amount) })),
+    saved: toDecimalString(card.saved),
+    // Stored oldest first, so reversed is newest first, same-day movements included.
+    history: movements
+      .filter((movement) => movement.planId === plan.id)
+      .reverse()
+      .map((movement) => ({
+        id: movement.id,
+        date: formatDate(movement.on),
+        kind: KIND_LABELS[movement.kind],
+        account: accountName(movement.accountId),
+        amount: shekels(movement.amount),
+      })),
+    archivedOn: plan.archivedOn === null ? null : formatDate(plan.archivedOn),
+  };
 }
 
 function PlansSection({
   plans,
   accountNames,
+  offered,
+  thisMonth,
 }: {
-  plans: readonly { plan: SavingsPlan; card: PlanCard }[];
+  plans: readonly { plan: SavingsPlan; card: PlanCard; view: PlanView; funds: readonly FundOption[] }[];
   accountNames: ReadonlyMap<string, string>;
+  offered: readonly FundOption[];
+  thisMonth: string;
 }) {
-  if (plans.length === 0) return null;
   return (
     <section aria-labelledby="plans-heading">
-      <h2 id="plans-heading" className="text-[13px] font-medium text-stone-500">
-        תוכניות
-      </h2>
-      <ul className="mt-3 grid gap-3 sm:grid-cols-2">
-        {plans.map(({ plan, card }) => (
-          <li key={plan.id} className="rounded-card bg-surface shadow-card p-4" data-plan={plan.id} data-status={card.status}>
-            <div className="flex items-baseline justify-between gap-2">
-              <p className="flex flex-wrap items-center gap-2 font-medium text-stone-900">
-                <Link href={planHref(plan)} className="hover:underline">
+      <div className="flex items-center justify-between gap-2">
+        <h2 id="plans-heading" className="text-[13px] font-medium text-stone-500">
+          תוכניות
+        </h2>
+        <NewPlanButton funds={offered} thisMonth={thisMonth} />
+      </div>
+      {plans.length === 0 ? (
+        <p className="mt-3 rounded-card bg-surface p-5 text-sm text-stone-500 shadow-card">
+          {offered.length === 0 ? "אין חשבון שקלי פתוח במיפוי להפקיד אליו." : "עוד אין תוכניות. תוכנית היא סכום שחוסכים בשבילו: רכב, קרן חירום, חופשה."}
+        </p>
+      ) : (
+        <ul className="mt-3 grid gap-3 sm:grid-cols-2">
+          {plans.map(({ plan, card, view, funds }) => (
+            <li key={plan.id} className="flex flex-col rounded-card bg-surface p-4 shadow-card" data-plan={plan.id} data-status={card.status}>
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="flex flex-wrap items-center gap-2 font-medium text-stone-900">
                   <bdi>{plan.name}</bdi>
-                </Link>
-                <StatusTag card={card} />
-              </p>
-              <p className="tabular text-xs text-stone-500">
-                <bdi>{shekels(plan.monthly)}</bdi> לחודש
-              </p>
-            </div>
-            <PlanFigures card={card} />
-            <SplitLine card={card} accountName={(id) => accountNames.get(id) ?? "—"} />
-            <div className="mt-2 flex justify-end gap-1">
-              <Link
-                href={`/savings/${plan.id}#withdraw` as Route}
-                className="rounded-md px-2 py-0.5 text-xs font-medium text-stone-600 hover:bg-stone-900/5 hover:text-stone-900"
-              >
-                משיכה
-              </Link>
-            </div>
-          </li>
-        ))}
-      </ul>
+                  <StatusTag card={card} />
+                </p>
+                {plan.monthly === null ? null : (
+                  <p className="tabular shrink-0 text-xs text-stone-500">
+                    <bdi>{shekels(plan.monthly)}</bdi> לחודש
+                  </p>
+                )}
+              </div>
+              <PlanFigures card={card} />
+              <SplitLine card={card} accountName={(id) => accountNames.get(id) ?? "—"} />
+              <div className="mt-auto flex justify-end pt-2">
+                <PlanActions plan={view} funds={funds} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -513,29 +590,39 @@ function FundsSection({
                 <EarmarkBar breakdown={breakdown} names={planNames} label={account.name} />
               </div>
               {isZero(breakdown.free) || takers.length === 0 ? null : (
-                <form action={assignFreeAction.bind(null, account.id)} className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                  <span className="text-stone-500">ייעוד הפנוי</span>
-                  <input
-                    name="amount"
-                    inputMode="decimal"
-                    defaultValue={toDecimalString(breakdown.free)}
-                    aria-label={`סכום לייעוד מ${account.name}`}
-                    className="tabular w-28 rounded-md border border-stone-300 px-2 py-1 text-left"
-                  />
-                  <span className="text-stone-500">ל</span>
-                  <select name="planId" aria-label="תוכנית" className="rounded-md border border-stone-300 px-1.5 py-1">
-                    {takers.map((plan) => (
-                      <option key={plan.id} value={plan.id}>
-                        {plan.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="submit"
-                    className="rounded-md border border-stone-300 bg-white px-2.5 py-1 font-medium text-stone-800 hover:bg-stone-50"
-                  >
-                    ייעוד
-                  </button>
+                <form
+                  action={assignFreeAction.bind(null, account.id)}
+                  className="mt-2.5 rounded-lg bg-sunken p-3 text-xs"
+                  data-assign={account.id}
+                >
+                  <p className="text-stone-600">
+                    <bdi className="tabular font-medium text-stone-900">{shekels(breakdown.free)}</bdi> בקרן לא שייכים לאף תוכנית,
+                    למשל ריבית ותשואה. שיוך מוסיף אותם לחיסכון של תוכנית; שום כסף לא זז.
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <span className="text-stone-500">לשייך</span>
+                    <input
+                      name="amount"
+                      inputMode="decimal"
+                      defaultValue={plain(breakdown.free)}
+                      aria-label={`סכום לשיוך מ${account.name}`}
+                      className="tabular h-8 w-28 rounded-lg border border-stone-200 bg-white px-2 text-left"
+                    />
+                    <span className="text-stone-500">ל</span>
+                    <select name="planId" aria-label="תוכנית" className="h-8 rounded-lg border border-stone-200 bg-white px-1.5">
+                      {takers.map((plan) => (
+                        <option key={plan.id} value={plan.id}>
+                          {plan.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="submit"
+                      className="h-8 rounded-lg bg-white px-3 font-medium text-stone-800 ring-1 ring-stone-900/10 hover:bg-stone-50"
+                    >
+                      שיוך
+                    </button>
+                  </div>
                 </form>
               )}
             </li>
@@ -546,64 +633,28 @@ function FundsSection({
   );
 }
 
-// --- a new plan, and the archive ------------------------------------------------------
+// --- the archive ---------------------------------------------------------------------
 
-function NewPlan({ accounts, today }: { accounts: readonly MapAccount[]; today: CalendarDate }) {
-  return (
-    <details className="rounded-card bg-surface shadow-card p-4">
-      <summary className="cursor-pointer text-sm font-medium text-stone-700">+ תוכנית חדשה</summary>
-      {accounts.length === 0 ? (
-        <p className="mt-3 text-sm text-stone-500">אין חשבון שקלי פתוח במיפוי להפקיד אליו.</p>
-      ) : (
-        <form action={createPlan} className="mt-3 grid gap-3 sm:grid-cols-2">
-          <Field label="שם">
-            <input name="name" required maxLength={60} className="w-full rounded-md border border-stone-300 px-2 py-1.5 text-sm" />
-          </Field>
-          <Field label="חשבון">
-            <select name="accountId" className="w-full rounded-md border border-stone-300 px-2 py-1.5 text-sm">
-              {accounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="סכום חודשי">
-            <input name="monthly" required inputMode="decimal" className={INPUT} />
-          </Field>
-          <Field label="יעד (רשות)">
-            <input name="target" inputMode="decimal" className={INPUT} />
-          </Field>
-          <Field label="מספר חודשים (רשות)">
-            <input name="months" inputMode="numeric" className={INPUT} />
-          </Field>
-          <Field label="כבר נחסך (רשות)">
-            <input name="opening" inputMode="decimal" className={INPUT} />
-          </Field>
-          <Field label="התחילה בחודש (בלי יעד בלבד)">
-            <input name="startMonth" type="month" max={monthKey(monthContaining(today))} className={INPUT} />
-          </Field>
-          <div className="flex items-end justify-end">
-            <PrimaryButton>יצירה</PrimaryButton>
-          </div>
-        </form>
-      )}
-    </details>
-  );
-}
-
-function ArchiveSection({ plans }: { plans: readonly SavingsPlan[] }) {
+function ArchiveSection({
+  plans,
+}: {
+  plans: readonly { plan: SavingsPlan; card: PlanCard; view: PlanView; funds: readonly FundOption[] }[];
+}) {
   if (plans.length === 0) return null;
   return (
     <details className="rounded-card bg-surface shadow-card p-4" data-archive="true">
       <summary className="cursor-pointer text-sm font-medium text-stone-700">ארכיון · {plans.length}</summary>
       <ul className="mt-3 divide-y divide-stone-900/5 text-sm">
-        {plans.map((plan) => (
-          <li key={plan.id} className="flex items-baseline justify-between gap-2 py-2">
-            <Link href={planHref(plan)} className="font-medium text-stone-800 hover:underline">
-              <bdi>{plan.name}</bdi>
-            </Link>
-            <span className="text-xs text-stone-500">{plan.archivedOn === null ? null : `נמשכה ${formatDate(plan.archivedOn)}`}</span>
+        {plans.map(({ plan, card, view, funds }) => (
+          <li key={plan.id} className="flex items-center justify-between gap-2 py-2" data-plan={plan.id}>
+            <span className="min-w-0">
+              <bdi className="font-medium text-stone-800">{plan.name}</bdi>
+              <span className="mr-2 text-xs text-stone-500">
+                נמשכו <bdi className="tabular">{shekels(card.withdrawn)}</bdi>
+                {plan.archivedOn === null ? null : ` · ${formatDate(plan.archivedOn)}`}
+              </span>
+            </span>
+            <PlanActions plan={view} funds={funds} />
           </li>
         ))}
       </ul>

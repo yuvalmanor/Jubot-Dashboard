@@ -3,8 +3,10 @@
  *
  * Framework-free per ADR 0004.
  *
- * A plan is a name, a monthly amount, an optional target, an optional number of
- * months, and the Accounts its money goes into — one of them the default. A car fund, the emergency fund and
+ * A plan is a name, an optional monthly amount, an optional target, an optional
+ * number of months, and the Accounts its money goes into — one of them the default.
+ * A plan without a monthly amount asks for nothing in החודש: the emergency fund
+ * that is already whole is a plan of what was saved before Jubot, and nothing else. A car fund, the emergency fund and
  * the monthly brokerage deposit are all plans; one without a target simply reads
  * as "deposited so far" instead of "X of Y".
  *
@@ -42,8 +44,8 @@ export const SAVINGS_CURRENCY: Currency = "ILS";
 export interface SavingsPlan {
   readonly id: string;
   readonly name: string;
-  /** What goes in each month. */
-  readonly monthly: Money;
+  /** What goes in each month, or null for a plan that asks for no monthly Deposit. */
+  readonly monthly: Money | null;
   /** What the plan is aiming at, or null for an open-ended plan. */
   readonly target: Money | null;
   /** How many months the plan runs, or null when it has no end date. */
@@ -59,7 +61,7 @@ export interface SavingsPlan {
 
 export interface SavingsPlanDefinition {
   readonly name: string;
-  readonly monthly: Money;
+  readonly monthly?: Money | null;
   readonly target?: Money | null;
   readonly months?: number | null;
   readonly startMonth: CalendarMonth;
@@ -83,35 +85,36 @@ export const PLAN_MONTHS_MAX = 120;
 
 function positive(amount: Money, what: string): void {
   if (amount.currency !== SAVINGS_CURRENCY) {
-    throw new InvalidSavingsPlanError(`${what} is in shekels: a Deposit moves money out of the עו"ש`);
+    throw new InvalidSavingsPlanError(`${what} בשקלים: הפקדה יוצאת מהעו"ש`);
   }
-  if (isNegative(amount) || isZero(amount)) throw new InvalidSavingsPlanError(`${what} must be greater than zero`);
+  if (isNegative(amount) || isZero(amount)) throw new InvalidSavingsPlanError(`${what} גדול מאפס`);
 }
 
 export function buildSavingsPlan(id: string, definition: SavingsPlanDefinition): SavingsPlan {
   const name = definition.name.trim().replace(/\s+/g, " ");
-  if (name.length === 0) throw new InvalidSavingsPlanError("A plan needs a name");
+  if (name.length === 0) throw new InvalidSavingsPlanError("לתוכנית יש שם");
   if (name.length > PLAN_NAME_MAX) {
-    throw new InvalidSavingsPlanError(`A plan name cannot exceed ${PLAN_NAME_MAX} characters`);
+    throw new InvalidSavingsPlanError(`שם תוכנית הוא עד ${PLAN_NAME_MAX} תווים`);
   }
-  positive(definition.monthly, "The monthly amount");
+  const monthly = definition.monthly ?? null;
+  if (monthly !== null) positive(monthly, "הסכום החודשי");
 
   const target = definition.target ?? null;
-  if (target !== null) positive(target, "The target");
+  if (target !== null) positive(target, "היעד");
 
   const months = definition.months ?? null;
   if (months !== null && (!Number.isInteger(months) || months < 1 || months > PLAN_MONTHS_MAX)) {
-    throw new InvalidSavingsPlanError(`The number of months is a whole number from 1 to ${PLAN_MONTHS_MAX}`);
+    throw new InvalidSavingsPlanError(`מספר החודשים הוא מספר שלם מ־1 עד ${PLAN_MONTHS_MAX}`);
   }
-  if (definition.accountId.length === 0) throw new InvalidSavingsPlanError("A plan deposits into an Account");
+  if (definition.accountId.length === 0) throw new InvalidSavingsPlanError("לתוכנית יש קרן");
   const accountIds = [definition.accountId, ...(definition.accountIds ?? []).filter((id) => id !== definition.accountId)];
-  if (new Set(accountIds).size !== accountIds.length) throw new InvalidSavingsPlanError("An Account is named twice");
-  if (accountIds.some((id) => id.length === 0)) throw new InvalidSavingsPlanError("A plan deposits into an Account");
+  if (new Set(accountIds).size !== accountIds.length) throw new InvalidSavingsPlanError("אותה קרן נבחרה פעמיים");
+  if (accountIds.some((id) => id.length === 0)) throw new InvalidSavingsPlanError("לתוכנית יש קרן");
 
   return {
     id,
     name,
-    monthly: definition.monthly,
+    monthly,
     target,
     months,
     startMonth: definition.startMonth,
@@ -164,7 +167,7 @@ function total(movements: readonly SavingsMovement[], currency: Currency): Money
  * Earmarks across its Accounts. Growth in a fund is not in it.
  */
 export function savedSoFar(plan: SavingsPlan, movements: readonly SavingsMovement[]): Money {
-  return total(ownMovements(plan, movements), plan.monthly.currency);
+  return total(ownMovements(plan, movements), SAVINGS_CURRENCY);
 }
 
 /** One Account's part of what a plan holds. */
@@ -181,7 +184,7 @@ export interface AccountShare {
 export function splitByAccount(plan: SavingsPlan, movements: readonly SavingsMovement[]): readonly AccountShare[] {
   const shares = new Map<string, Money>();
   for (const movement of ownMovements(plan, movements)) {
-    shares.set(movement.accountId, add(shares.get(movement.accountId) ?? zero(plan.monthly.currency), movement.amount));
+    shares.set(movement.accountId, add(shares.get(movement.accountId) ?? zero(SAVINGS_CURRENCY), movement.amount));
   }
   return [...shares.entries()]
     .filter(([, amount]) => !isZero(amount))
@@ -239,14 +242,14 @@ export function planStatus(plan: SavingsPlan, movements: readonly SavingsMovemen
 }
 
 /**
- * How far behind its monthly pace a plan with a period is, or null for a plan
- * without one. The pace is the monthly amount for every month already over, and for
+ * How far behind its monthly pace a plan with a period and a monthly amount is, or
+ * null for a plan without them. The pace is the monthly amount for every month already over, and for
  * this month too once something was put in it — so the 1st of a month never reads
  * as behind, and a skipped month stays visible after the next one is paid. What
  * counts is what the plan holds beyond its opening figure.
  */
 export function paceShortfall(plan: SavingsPlan, movements: readonly SavingsMovement[], today: CalendarDate): Money | null {
-  if (plan.months === null) return null;
+  if (plan.months === null || plan.monthly === null) return null;
   const month = monthContaining(today);
   const own = ownMovements(plan, movements);
   const paidThisMonth = own.some(
@@ -257,60 +260,71 @@ export function paceShortfall(plan: SavingsPlan, movements: readonly SavingsMove
   const expected = multiply(plan.monthly, due);
   const held = total(
     own.filter((movement) => movement.kind !== "opening"),
-    plan.monthly.currency,
+    SAVINGS_CURRENCY,
   );
   const short = subtract(expected, held);
-  return isNegative(short) ? zero(plan.monthly.currency) : short;
+  return isNegative(short) ? zero(SAVINGS_CURRENCY) : short;
 }
 
 // --- creating, editing, extending ----------------------------------------------------
 
 export interface NewPlan {
   readonly plan: SavingsPlan;
-  /** The opening figure, when one was given: counted, never moving a balance. */
+  /** The opening figures, one per fund: counted, never moving a balance. */
   readonly movements: readonly SavingsMovement[];
+}
+
+/** Money already saved for the plan before Jubot, and the fund it sits in. */
+export interface OpeningFigure {
+  readonly id: string;
+  readonly accountId: string;
+  readonly amount: Money;
 }
 
 /**
  * A new plan, starting this month — or, for a plan without a target, in a month
- * already past. An opening figure is money deposited before Jubot: it counts toward
- * the plan from its first month and moves no balance. It sits in the plan's default
- * Account; what already sits in another fund is assigned there from its פנוי.
+ * already past. An opening figure is money saved before Jubot, in the fund it sits
+ * in: it counts toward the plan from its first month and moves no balance. Each
+ * fund named by an opening figure becomes one of the plan's Accounts, beside the
+ * default one its Deposits go into.
  */
 export function createSavingsPlan(
   id: string,
   definition: SavingsPlanDefinition,
   today: CalendarDate,
-  opening: { readonly id: string; readonly amount: Money } | null = null,
+  openings: readonly OpeningFigure[] = [],
 ): NewPlan {
-  const plan = buildSavingsPlan(id, definition);
+  const given = openings.filter((opening) => !isZero(opening.amount));
+  for (const opening of given) positive(opening.amount, "הסכום שכבר נחסך");
+  const funds = given.map((opening) => opening.accountId);
+  if (new Set(funds).size !== funds.length) throw new InvalidSavingsPlanError("כל קרן מופיעה פעם אחת בכבר נחסך");
+  const plan = buildSavingsPlan(id, {
+    ...definition,
+    accountIds: [...(definition.accountIds ?? []), ...funds.filter((fund) => !(definition.accountIds ?? []).includes(fund))],
+  });
   const thisMonth = monthContaining(today);
   const start = compareMonths(plan.startMonth, thisMonth);
   if (start > 0) throw new InvalidSavingsPlanError("תוכנית אינה מתחילה בחודש שעוד לא הגיע");
   if (start < 0 && plan.target !== null) {
     throw new InvalidSavingsPlanError("רק תוכנית בלי יעד יכולה להתחיל בחודש שכבר עבר");
   }
-  if (opening === null || isZero(opening.amount)) return { plan, movements: [] };
-  positive(opening.amount, "The opening figure");
   return {
     plan,
-    movements: [
-      {
-        id: opening.id,
-        planId: plan.id,
-        kind: "opening",
-        accountId: plan.defaultAccountId,
-        on: firstDayOf(plan.startMonth),
-        amount: opening.amount,
-      },
-    ],
+    movements: given.map((opening) => ({
+      id: opening.id,
+      planId: plan.id,
+      kind: "opening",
+      accountId: opening.accountId,
+      on: firstDayOf(plan.startMonth),
+      amount: opening.amount,
+    })),
   };
 }
 
 /** What may change on a plan: everything but when it started. */
 export interface PlanEdit {
   readonly name: string;
-  readonly monthly: Money;
+  readonly monthly: Money | null;
   readonly target: Money | null;
   readonly months: number | null;
   readonly accountIds: readonly string[];
@@ -422,7 +436,7 @@ export function cumulativeSeries(
     month,
     total: total(
       own.filter((movement) => compareMonths(monthContaining(movement.on), month) <= 0),
-      plan.monthly.currency,
+      SAVINGS_CURRENCY,
     ),
   }));
 }
@@ -440,10 +454,10 @@ export function planCard(plan: SavingsPlan, movements: readonly SavingsMovement[
     split: splitByAccount(plan, movements),
     // Subtracted from nought rather than negated, so nothing withdrawn reads 0, not −0.
     withdrawn: subtract(
-      zero(plan.monthly.currency),
+      zero(SAVINGS_CURRENCY),
       total(
         ownMovements(plan, movements).filter((movement) => movement.kind === "withdrawal"),
-        plan.monthly.currency,
+        SAVINGS_CURRENCY,
       ),
     ),
   };

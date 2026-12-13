@@ -57,8 +57,8 @@ export interface MonthRow {
   /** A brokerage row opens into one field per Position. */
   readonly brokerage: boolean;
   readonly positions: readonly PositionField[];
-  /** The prefilled amount: the plan's monthly amount. */
-  readonly defaultAmount: Money;
+  /** The prefilled amount: the plan's monthly amount, or null — an empty field — for a plan without one. */
+  readonly defaultAmount: Money | null;
   /** This month's Deposits, oldest first. A row with any reads as confirmed. */
   readonly deposits: readonly RecordedDeposit[];
   readonly deposited: Money;
@@ -74,7 +74,7 @@ export interface TheMonth {
   /** Null until the household says which Account is the עו"ש. */
   readonly source: SourceStep | null;
   readonly rows: readonly MonthRow[];
-  /** מתוכנן: every active plan's monthly amount. */
+  /** מתוכנן: the monthly amount of every row shown; a plan without one adds nothing. */
   readonly planned: Money;
   /** What was deposited this month so far. */
   readonly deposited: Money;
@@ -168,18 +168,19 @@ export function readTheMonth(input: TheMonthInput): TheMonth {
       })),
       defaultAmount: plan.monthly,
       deposits,
-      deposited: deposits.reduce((total, deposit) => add(total, deposit.movement.amount), zero(plan.monthly.currency)),
+      deposited: deposits.reduce((total, deposit) => add(total, deposit.movement.amount), zero(SAVINGS_CURRENCY)),
     };
   });
 
   // מתוכנן is this month's plan: every row shown, a plan finished by this month's
   // Deposit included. What is still to go out is only what active plans still ask.
   const asking = rows.filter((row) => row.status === "active");
-  const planned = rows.reduce((total, row) => add(total, row.plan.monthly), zero(SAVINGS_CURRENCY));
+  const monthlyOf = (row: MonthRow): Money => row.plan.monthly ?? zero(SAVINGS_CURRENCY);
+  const planned = rows.reduce((total, row) => add(total, monthlyOf(row)), zero(SAVINGS_CURRENCY));
   const deposited = rows.reduce((total, row) => add(total, row.deposited), zero(SAVINGS_CURRENCY));
   const outstanding = asking
     .filter((row) => row.deposits.length === 0)
-    .reduce((total, row) => add(total, row.plan.monthly), zero(SAVINGS_CURRENCY));
+    .reduce((total, row) => add(total, monthlyOf(row)), zero(SAVINGS_CURRENCY));
 
   const balance = source?.balance ?? null;
   const leftInSource = balance === null || balance.amount.currency !== SAVINGS_CURRENCY ? null : subtract(balance.amount, outstanding);

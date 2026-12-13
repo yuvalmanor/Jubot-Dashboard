@@ -34,7 +34,7 @@ import type { MapAccount } from "@/domain/where-is-the-money/account";
 import type { BalanceUpdate, PositionHistory } from "@/domain/where-is-the-money/balance-history";
 import { type MapPosition, type PositionUpdate, isPositionOpenOn, positionsOf } from "@/domain/where-is-the-money/position";
 
-import type { SavingsMovement, SavingsPlan } from "./savings-plan";
+import { SAVINGS_CURRENCY, type SavingsMovement, type SavingsPlan } from "./savings-plan";
 
 export class DepositRefusedError extends Error {
   constructor(message: string) {
@@ -202,7 +202,7 @@ function positiveOrNothing(amount: Money, what: string): boolean {
 
 export function deposit(request: DepositRequest, state: BalanceState): DepositOutcome {
   const { plan, account, source, on } = request;
-  const currency = plan.monthly.currency;
+  const currency = SAVINGS_CURRENCY;
 
   if (!plan.accountIds.includes(account.id)) {
     throw new DepositRefusedError(`${account.name} אינו חשבון של ${plan.name}`);

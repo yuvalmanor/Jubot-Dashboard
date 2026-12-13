@@ -38,7 +38,10 @@ function writesTo(source: string, table: string): boolean {
 describe("חסכונות writes nothing the מאזן counts", () => {
   it("finds the area on disk", () => {
     expect(SAVINGS_SOURCES.length).toBeGreaterThan(2);
-    expect(SAVINGS_SOURCES.some((file) => file.includes("[id]"))).toBe(true);
+    // The actions and the dialogs that call them; the folder is read recursively, so
+    // a route nested under it later is read too.
+    expect(SAVINGS_SOURCES.some((file) => file.endsWith("actions.ts"))).toBe(true);
+    expect(SAVINGS_SOURCES.some((file) => file.endsWith("plan-dialogs.tsx"))).toBe(true);
   });
 
   it.each(SAVINGS_SOURCES)("%s writes no ledger table", (file) => {

@@ -8,6 +8,7 @@ import type {
   UndoOutcome,
 } from "@/domain/savings/deposit";
 import {
+  SAVINGS_CURRENCY,
   type SavingsMovement,
   type SavingsPlan,
   buildSavingsPlan,
@@ -65,7 +66,7 @@ export async function saveSourceAccountId(accountId: string): Promise<void> {
 interface PlanRow extends Record<string, unknown> {
   id: string;
   name: string;
-  monthly_minor: string;
+  monthly_minor: string | null;
   currency: string;
   target_minor: string | null;
   months: number | null;
@@ -96,7 +97,7 @@ export async function loadSavingsPlans(run: TransactionQuery = query): Promise<r
     const currency = row.currency;
     return buildSavingsPlan(row.id, {
       name: row.name,
-      monthly: money(minor(row.monthly_minor, what), currency),
+      monthly: row.monthly_minor === null ? null : money(minor(row.monthly_minor, what), currency),
       target: row.target_minor === null ? null : money(minor(row.target_minor, what), currency),
       months: row.months,
       startMonth: monthContaining(parseDateKey(row.start_month)),
@@ -147,8 +148,8 @@ export async function insertSavingsPlan(
       [
         plan.id,
         plan.name,
-        plan.monthly.minorUnits,
-        plan.monthly.currency,
+        plan.monthly?.minorUnits ?? null,
+        SAVINGS_CURRENCY,
         plan.target?.minorUnits ?? null,
         plan.months,
         dateKey(firstDayOf(plan.startMonth)),
@@ -177,10 +178,24 @@ export async function updateSavingsPlan(
       `update savings_plans
           set name = $2, monthly_minor = $3, target_minor = $4, months = $5
         where id = $1`,
-      [edited.id, edited.name, edited.monthly.minorUnits, edited.target?.minorUnits ?? null, edited.months],
+      [edited.id, edited.name, edited.monthly?.minorUnits ?? null, edited.target?.minorUnits ?? null, edited.months],
     );
     await writePlanAccounts(run, edited);
     return edited;
+  });
+}
+
+/**
+ * Delete a plan, its Accounts and its movements. The dated balances its Deposits and
+ * Withdrawals wrote stay: that money really moved, so it stays in the fund — and,
+ * no longer any plan's, reads as פנוי. Taken under the movements lock, so it never
+ * interleaves with an assignment or a Withdrawal reading the same Earmarks.
+ */
+export async function deleteSavingsPlan(planId: string): Promise<boolean> {
+  return withTransaction(async (run) => {
+    await run(`lock table savings_movements in share row exclusive mode`);
+    const deleted = await run<{ id: string }>(`delete from savings_plans where id = $1 returning id`, [planId]);
+    return deleted.length > 0;
   });
 }
 

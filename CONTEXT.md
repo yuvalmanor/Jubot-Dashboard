@@ -223,7 +223,7 @@ _Avoid_: goal, target, reserve, allocation
 **פנוי / חסר**:
 A fund's balance less its Earmarks. When positive it is **פנוי** — money no plan claims;
 interest and growth land here and are never spread across the Earmarks, so a plan's saved
-amount moves only with its own movements. One tap assigns פנוי to a plan. When negative it
+amount moves only with its own movements. One tap assigns (שיוך) פנוי to a plan. When negative it
 is **חסר** — the balance fell below what is earmarked, shown as such rather than hidden by
 a proportional split. Neither is stored.
 _Avoid_: surplus, free cash, unallocated, deficit
@@ -231,19 +231,23 @@ _Avoid_: surplus, free cash, unallocated, deficit
 ### Savings
 
 **Savings Plan** (תוכנית חיסכון):
-A monthly intention with a home: a name, a monthly amount, an optional target, an optional
-number of months, and the Accounts its money goes into — one or more funds, or one
-brokerage Account — a car fund, the emergency fund, the monthly brokerage deposit. It
+A monthly intention with a home: a name, an optional monthly amount, an optional target,
+an optional number of months, and the Accounts its money goes into — one or more funds, or
+one brokerage Account — a car fund, the emergency fund, the monthly brokerage deposit. It
 starts in the month it is created; one without a target may name a month already past, and
-any plan may start from an opening figure, money deposited before Jubot, which counts
-toward it without moving a balance. With a target it reads "90,000 / 120,000 · חודש 4
+any plan may start from opening figures — money saved before Jubot, each in the fund it
+sits in — which count toward it without moving a balance; every fund named that way
+becomes one of the plan's, beside the one its Deposits go into. A plan without a monthly
+amount asks for nothing: the emergency fund already whole is a plan of 120,000 already in
+איילון and no more. With a target it reads "90,000 / 120,000 · חודש 4
 מתוך 6"; without one, "הופקדו 140,000 מאז 1.25". What it has saved is the sum of its
 Earmarks — its own movements, never a fund's growth. A plan with a period shows how far
 behind its monthly pace it is. It reads **הושלם** at its target or once its last month has
 passed, whichever is first, and leaves החודש; a plan whose period ended short of its target
 reads **הסתיים · 100,000 מתוך 120,000**, to be extended or withdrawn. A **Withdrawal**
-moves it to the archive. It is editable at any time without touching past movements. In
-shekels only.
+moves it to the archive. It is editable at any time without touching past movements.
+Deleting a plan drops it and its movements; the balances its Deposits and Withdrawals wrote
+stay, so its money stays where it is, no longer any plan's. In shekels only.
 _Avoid_: goal, allocation, scenario; **Saving** (חיסכון) is `הכנסות − הוצאות` and appears
 beside it only as "נחסך לפי המאזן"
 

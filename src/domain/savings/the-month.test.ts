@@ -61,6 +61,17 @@ function input(overrides: Partial<TheMonthInput> = {}): TheMonthInput {
 }
 
 describe("החודש", () => {
+  it("keeps a row with an empty amount for a plan without a monthly amount, counting it as nothing", () => {
+    const adHoc = buildSavingsPlan("adhoc", { name: "חופשה", target: ILS(20_000), startMonth: calendarMonth(2026, 12), accountId: "migdal" });
+    const month = readTheMonth(input({ plans: [car, adHoc] }));
+    expect(month.rows.map((r) => [r.plan.id, r.defaultAmount])).toEqual([
+      ["car", ILS(20_000)],
+      ["adhoc", null],
+    ]);
+    expect(month.planned).toEqual(ILS(20_000));
+    expect(month.leftInSource).toEqual(ILS(22_000));
+  });
+
   it("lists one row per active plan, prefilled with its monthly amount", () => {
     const month = readTheMonth(input());
     expect(month.rows.map((r) => [r.plan.id, r.brokerage, r.defaultAmount])).toEqual([

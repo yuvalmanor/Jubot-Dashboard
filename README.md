@@ -853,11 +853,14 @@ sheet exactly would mean reproducing that, and this does not.
 
 `/savings` is חסכונות ([ADR 0008](docs/adr/0008-marked-movements-write-dated-balances.md),
 [plan](plans/savings-and-planned-projects.md)). Its unit is the **Savings Plan**
-(`src/domain/savings/savings-plan.ts`): a name, a monthly amount, an optional target, an
-optional number of months and one Account, starting in the month it is created. What a plan
-has saved is the sum of its own movements (`savings_movements`), so a fund's growth never
-moves it. A plan with a target reads "X / Y · חודש n מתוך m" with a bar; one without reads
-"הופקדו X מאז …" with a small cumulative line.
+(`src/domain/savings/savings-plan.ts`): a name, and optionally a monthly amount, a target, a
+number of months and what was already saved in each fund, starting in the month it is
+created. What a plan has saved is the sum of its own movements (`savings_movements`), so a
+fund's growth never moves it. A plan with a target reads "X / Y · חודש n מתוך m" with a bar;
+one without reads "הופקדו X מאז …" with a small cumulative line. A plan is created, edited,
+withdrawn and deleted in dialogs on the page itself (`plan-dialogs.tsx`, on the shared
+`Sheet` in `src/components/sheet.tsx`); their actions answer with a result instead of
+redirecting, so a refusal shows in the dialog and nothing typed is lost.
 
 The page opens on **החודש** (`the-month.ts`), the monthly ritual:
 

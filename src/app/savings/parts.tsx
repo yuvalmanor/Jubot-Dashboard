@@ -180,7 +180,7 @@ function doneMessage(done: string): string {
     case "extended":
       return "התוכנית הוארכה";
     case "assigned":
-      return "הפנוי יועד לתוכנית";
+      return "הפנוי שויך לתוכנית";
     case "withdrawn":
       return `נמשכו ${rest}`;
     default:
