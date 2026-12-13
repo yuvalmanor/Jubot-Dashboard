@@ -872,11 +872,12 @@ The page opens on **החודש** (`the-month.ts`), the monthly ritual:
    fund. It is refused while none of the Account's Positions has an amount, because until
    then the Account still reads its own typed balance. "אשר הכל" confirms every row with an
    amount and skips a brokerage row nobody typed into; each Deposit reads the balances the
-   one before it left, inside one transaction.
+   one before it left, inside one transaction. A Deposit larger than what the עו"ש holds
+   is refused, and since "אשר הכל" is one transaction, one such row stops the whole tap.
 
 Above them: נחסך לפי המאזן (the month's household Saving, or "המאזן עוד לא מלא" while the
 month is not complete), מתוכנן, and נשאר בעו"ש — the עו"ש now less the monthly amount of
-every row not yet deposited.
+every row not yet deposited. Below nought it reads חסר בעו"ש, with what is missing.
 
 A Deposit on a day that already has a row adds to it, so one row per Account (or Position)
 per day still holds. **Undo** works on this month's Deposits only and subtracts what the

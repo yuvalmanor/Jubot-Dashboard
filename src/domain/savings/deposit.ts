@@ -27,7 +27,7 @@
  * row. A row the Deposit itself created, left with nothing noted on it, is removed.
  */
 
-import { type Money, add, isNegative, isZero, negate, subtract, sum, zero } from "@/domain/money/money";
+import { type Money, add, format, isNegative, isZero, negate, subtract, sum, zero } from "@/domain/money/money";
 import { type CalendarDate, compareDates, dateKey, datesEqual, monthContaining } from "@/domain/time/calendar-date";
 import { monthsEqual } from "@/domain/time/calendar-month";
 import type { MapAccount } from "@/domain/where-is-the-money/account";
@@ -274,6 +274,13 @@ export function deposit(request: DepositRequest, state: BalanceState): DepositOu
   }
 
   const fromSource = addToDay(accountRows(state, source.id), on, negate(total), source.name);
+  if (isNegative(fromSource.row.amount)) {
+    // Money moved between our own accounts cannot leave more than was there.
+    throw new DepositRefusedError(
+      `אין מספיק בעו"ש: יש ${format(fromSource.before)}, וההפקדה היא ${format(total)}. ` +
+        "אם העו״ש עודכן מאז, יש לעדכן אותו קודם.",
+    );
+  }
   balances.push({ accountId: source.id, on, amount: fromSource.row.amount, contribution: fromSource.row.contribution });
   rows.push({ holder: { kind: "account", id: source.id }, on, amount: negate(total), rowCreated: fromSource.created });
 

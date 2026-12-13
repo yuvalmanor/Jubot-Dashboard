@@ -33,7 +33,9 @@ set. History, returns and one-row-per-Account-per-day need no special case.
   over the dates compared — a sum of Positions is dated by its oldest part, so the stated
   dates would miss a Deposit into some Positions but not others.
 - **The עו"ש comes first.** A Deposit is refused until the עו"ש has a balance dated this
-  month, so the transfer is always recorded against a balance the household has seen.
+  month, so the transfer is always recorded against a balance the household has seen. It
+  is refused too when it would take the עו"ש below nought: money moved between the
+  household's own Accounts cannot leave more than was there.
 - **Never an Entry.** A marked movement writes no `entries`. Money moved into savings is
   not spending, and the מאזן's Saving stays `הכנסות − הוצאות`.
 

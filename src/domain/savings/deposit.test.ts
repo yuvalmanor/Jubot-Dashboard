@@ -174,6 +174,16 @@ describe("the עו\"ש comes first", () => {
     expect(sourceUpdatedThisMonth(checking, typedOnTheMap.updates, TODAY)).toBe(true);
     expect(deposit(intoMigdal(ILS(5_000)), typedOnTheMap).deposit.sourceBefore).toEqual(ILS(44_000));
   });
+
+  it("refuses a Deposit larger than the עו\"ש holds, and allows one that empties it", () => {
+    expect(() => deposit(intoMigdal(ILS(42_001)), STATE)).toThrow(/אין מספיק בעו"ש/);
+    expect(sourceAfter(deposit(intoMigdal(ILS(42_000)), STATE).deposit)).toEqual(ILS(0));
+  });
+
+  it("counts what an earlier Deposit that day already took", () => {
+    const after = afterDeposit(STATE, deposit(intoMigdal(ILS(40_000)), STATE));
+    expect(() => deposit(intoMigdal(ILS(3_000), car, "d2"), after)).toThrow(DepositRefusedError);
+  });
 });
 
 describe("a Deposit into a fund", () => {

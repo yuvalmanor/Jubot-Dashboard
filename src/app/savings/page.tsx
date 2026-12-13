@@ -8,7 +8,7 @@ import { loadDeposits, loadSavingsMovements, loadSavingsPlans, loadSourceAccount
 import { loadHouseholdSettings } from "@/db/settings";
 import { loadBalanceUpdates, loadMapAccounts, loadMapPositions, loadPositionBalances } from "@/db/where-is-the-money";
 import { HOUSEHOLD_SCOPE, availableToMove } from "@/domain/ledger/ledger-analytics";
-import { type Money, format, toDecimalString } from "@/domain/money/money";
+import { type Money, format, isNegative, negate, toDecimalString } from "@/domain/money/money";
 import { type RecordedDeposit, canUndo, sourceAfter } from "@/domain/savings/deposit";
 import { type PlanCard, type SavingsPlan, isActivePlan, planCard } from "@/domain/savings/savings-plan";
 import { type MonthRow, type TheMonth, readTheMonth } from "@/domain/savings/the-month";
@@ -188,9 +188,16 @@ function MonthSection({ month, today }: { month: TheMonth; today: CalendarDate }
         <Figure label="מתוכנן">
           <bdi>{shekels(month.planned)}</bdi>
         </Figure>
-        <Figure label='נשאר בעו"ש'>
-          {month.leftInSource === null ? <span className="text-stone-400">—</span> : <bdi>{shekels(month.leftInSource)}</bdi>}
-        </Figure>
+        {month.leftInSource !== null && isNegative(month.leftInSource) ? (
+          // What is still to deposit is more than the עו"ש holds: say what is missing.
+          <Figure label='חסר בעו"ש'>
+            <bdi className="text-red-700">{shekels(negate(month.leftInSource))}</bdi>
+          </Figure>
+        ) : (
+          <Figure label='נשאר בעו"ש'>
+            {month.leftInSource === null ? <span className="text-stone-400">—</span> : <bdi>{shekels(month.leftInSource)}</bdi>}
+          </Figure>
+        )}
       </dl>
 
       <ol className="mt-5 space-y-4">
