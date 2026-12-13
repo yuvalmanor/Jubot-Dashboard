@@ -24,7 +24,15 @@
     "",
     "Her אוכל APPLE, Tello/Skype and אינטרנט rows are blank all year and are absent here",
     "rather than marked hand-typed: which of her rows really has no RiseUp source is settled",
-    "against the database by --map, not read off the sheet export."
+    "against the database by --map, not read off the sheet export.",
+    "",
+    "Eden's salary arrives at the end of the month before the one it pays for, so from",
+    "2026-12 on the salary paid late in month N is assigned in RiseUp to month N+1. To end",
+    "the drift that caused, the household moved 21,310 of הכנסות by hand on 2026-12-13,",
+    "an exception to the rule above at their request: 2026-10 went from 70,806 to 49,496,",
+    "and 2026-11 holds 21,330 (21,310 moved + 20 from the bit transfer). RiseUp still reads",
+    "2026-10 and 2026-11 the old way, so a riseup-fill run on either month offers to put",
+    "הכנסות back; decline that line."
   ],
   "incomeCategory": "הכנסות",
   "variableCategory": "משתנות",
@@ -185,6 +193,20 @@
       "merchant": "משכורת",
       "date": "2026-10-28",
       "note": "salary and bonus, which arrived outside the salary slot rather than as its charge; income by the household's answer of 2026-11-15, not by guesswork"
+    },
+    {
+      "transactionId": "b079751c-e7b6-11f1-bf46-0b3a6abd8090",
+      "action": "net:חיות מחמד",
+      "merchant": "פט בסט",
+      "date": "2026-11-23",
+      "note": "a pet-shop credit, netted against חיות מחמד by the household's answer of 2026-12-12"
+    },
+    {
+      "transactionId": "ceaa9a40-ebae-11f1-9b85-01a1ff476e4c",
+      "action": "income",
+      "merchant": "העברת כסף bit",
+      "date": "2026-11-27",
+      "note": "a bit transfer in, kept as income by the household's answer of 2026-12-12"
     }
   ]
 }
