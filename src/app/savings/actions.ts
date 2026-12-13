@@ -264,7 +264,7 @@ export async function extendPlanAction(planId: string, extra: number): Promise<P
 
 /**
  * Delete a plan and its history. Its money stays where it is: the funds keep their
- * balances, and what the plan held there reads as פנוי.
+ * balances, and what the plan held there is no longer any plan's.
  */
 export async function deletePlanAction(planId: string): Promise<PlanActionResult> {
   await requireHouseholdEmail();

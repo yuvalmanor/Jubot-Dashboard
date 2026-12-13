@@ -875,7 +875,7 @@ $do$;
 -- money out of the עו"ש and converts nothing. A plan starts in the month it was
 -- created (`start_month`, always the 1st). A Withdrawal archives a plan; deleting
 -- one drops its movements and keeps the dated balances they wrote, so its money
--- stays in the fund as פנוי. A plan without a monthly amount (`monthly_minor` null)
+-- stays in the fund, no longer any plan's. A plan without a monthly amount (`monthly_minor` null)
 -- asks for nothing in החודש.
 create table if not exists savings_plans (
   id            uuid    primary key default gen_random_uuid(),

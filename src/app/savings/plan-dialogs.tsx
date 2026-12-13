@@ -1,6 +1,8 @@
 "use client";
 
-import { useId, useMemo, useState, useTransition } from "react";
+import type { Route } from "next";
+import { usePathname, useRouter } from "next/navigation";
+import { useId, useMemo, useRef, useState, useTransition } from "react";
 
 import { Sheet, SheetButton } from "@/components/sheet";
 import { toast } from "@/components/toast";
@@ -212,23 +214,40 @@ function AddButton({ onClick, children }: { onClick: () => void; children: React
   );
 }
 
-/** Run a write; on success close and toast, on refusal keep the dialog open with the reason. */
+/**
+ * Run a write; on success close and toast, on refusal keep the dialog open with the
+ * reason. A second press while one is on its way does nothing, so a double click
+ * never creates a plan twice. On success the page's own notice, left in the address
+ * by an earlier form, is cleared, so the toast is the only thing that speaks.
+ */
 function useWrite(onDone: () => void) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const busy = useRef(false);
+  const router = useRouter();
+  const pathname = usePathname();
   const run = (write: () => Promise<PlanActionResult>) => {
+    if (busy.current) return;
+    busy.current = true;
     setError(null);
     start(async () => {
-      const result = await write();
-      if (result.ok) {
-        onDone();
-        toast(result.message);
-      } else {
-        setError(result.message);
+      try {
+        const result = await write();
+        if (result.ok) {
+          onDone();
+          toast(result.message);
+          if (window.location.search.length > 0) router.replace(pathname as Route, { scroll: false });
+        } else {
+          setError(result.message);
+        }
+      } finally {
+        busy.current = false;
       }
     });
   };
-  return { pending, error, run };
+  /** Forget a refusal, so a dialog closed after one opens clean. */
+  const clear = () => setError(null);
+  return { pending, error, run, clear };
 }
 
 // --- the plan's numbers: shared by a new plan and an edit ---------------------------------
@@ -314,6 +333,11 @@ interface OpeningRow {
 
 export function NewPlanButton({ funds, thisMonth }: { funds: readonly FundOption[]; thisMonth: string }) {
   const [open, setOpen] = useState(false);
+  const write = useWrite(() => setOpen(false));
+  const close = () => {
+    write.clear();
+    setOpen(false);
+  };
   return (
     <>
       <button
@@ -327,8 +351,14 @@ export function NewPlanButton({ funds, thisMonth }: { funds: readonly FundOption
         </svg>
         תוכנית חדשה
       </button>
-      <Sheet open={open} onClose={() => setOpen(false)} title="תוכנית חדשה" subtitle="על מה חוסכים, וכמה כבר יש בצד" footer={<NewPlanFooter onCancel={() => setOpen(false)} />}>
-        <NewPlanForm funds={funds} thisMonth={thisMonth} onDone={() => setOpen(false)} />
+      <Sheet
+        open={open}
+        onClose={close}
+        title="תוכנית חדשה"
+        subtitle="על מה חוסכים, וכמה כבר יש בצד"
+        footer={<NewPlanFooter onCancel={close} pending={write.pending} />}
+      >
+        <NewPlanForm funds={funds} thisMonth={thisMonth} write={write} />
       </Sheet>
     </>
   );
@@ -336,18 +366,26 @@ export function NewPlanButton({ funds, thisMonth }: { funds: readonly FundOption
 
 const NEW_PLAN_FORM = "new-plan-form";
 
-function NewPlanFooter({ onCancel }: { onCancel: () => void }) {
+function NewPlanFooter({ onCancel, pending }: { onCancel: () => void; pending: boolean }) {
   return (
     <div className="flex w-full justify-end gap-2">
       <SheetButton onClick={onCancel}>ביטול</SheetButton>
-      <SheetButton kind="primary" type="submit" form={NEW_PLAN_FORM}>
-        יצירת תוכנית
+      <SheetButton kind="primary" type="submit" form={NEW_PLAN_FORM} disabled={pending}>
+        {pending ? "יוצר…" : "יצירת תוכנית"}
       </SheetButton>
     </div>
   );
 }
 
-function NewPlanForm({ funds, thisMonth, onDone }: { funds: readonly FundOption[]; thisMonth: string; onDone: () => void }) {
+function NewPlanForm({
+  funds,
+  thisMonth,
+  write,
+}: {
+  funds: readonly FundOption[];
+  thisMonth: string;
+  write: ReturnType<typeof useWrite>;
+}) {
   const ids = useId();
   const [name, setName] = useState("");
   const [numbers, setNumbers] = useState<Numbers>({ target: "", monthly: "", months: "" });
@@ -355,11 +393,13 @@ function NewPlanForm({ funds, thisMonth, onDone }: { funds: readonly FundOption[
   const [openings, setOpenings] = useState<OpeningRow[]>([]);
   // Until one is picked, the Deposits go where the money already saved sits.
   const [pickedDepositFund, setDepositAccountId] = useState<string | null>(null);
-  const { pending, error, run } = useWrite(onDone);
+  const { pending, error, run } = write;
 
   // A fund that already holds money for a plan may be one of several; an Account
-  // updated through Positions is a plan's only Account, so it is never offered there.
+  // updated through Positions is a plan's only Account, so it is offered only while
+  // there is a single row — what was already invested there.
   const fundsOnly = funds.filter((fund) => !fund.brokerage);
+  const savedIn = openings.length <= 1 ? funds : fundsOnly;
   const saved = openings.reduce((total, row) => total + (figure(row.amount) ?? 0), 0);
   const typedOpenings = openings.filter((row) => figure(row.amount) !== null);
   // Where the Deposits go is asked only when there will be Deposits: a monthly
@@ -370,7 +410,8 @@ function NewPlanForm({ funds, thisMonth, onDone }: { funds: readonly FundOption[
   const depositAccountId = pickedDepositFund ?? openings[0]?.accountId ?? fundsOnly[0]?.id ?? funds[0]?.id ?? "";
 
   const usedFunds = new Set(openings.map((row) => row.accountId));
-  const nextFund = fundsOnly.find((fund) => !usedFunds.has(fund.id));
+  const inBrokerage = openings.some((row) => funds.find((fund) => fund.id === row.accountId)?.brokerage === true);
+  const nextFund = inBrokerage ? undefined : fundsOnly.find((fund) => !usedFunds.has(fund.id));
 
   return (
     <form
@@ -431,7 +472,7 @@ function NewPlanForm({ funds, thisMonth, onDone }: { funds: readonly FundOption[
                     name="openingAccount"
                     value={row.accountId}
                     onChange={(accountId) => setOpenings(openings.map((other) => (other.key === row.key ? { ...other, accountId } : other)))}
-                    options={fundsOnly.filter((fund) => fund.id === row.accountId || !usedFunds.has(fund.id))}
+                    options={savedIn.filter((fund) => fund.id === row.accountId || !usedFunds.has(fund.id))}
                     label={`הקרן שבה נמצא סכום ${index + 1}`}
                   />
                 </div>
@@ -538,20 +579,31 @@ function EditSheet({
   onClose: () => void;
   onDelete: () => void;
 }) {
-  const { pending, error, run } = useWrite(onClose);
+  const { pending, error, run, clear } = useWrite(onClose);
+  const close = () => {
+    clear();
+    onClose();
+  };
   return (
     <Sheet
       open={open}
-      onClose={onClose}
+      onClose={close}
       title={<bdi>{plan.name}</bdi>}
       subtitle="עריכת התוכנית"
       footer={
         <div className="flex w-full items-center justify-between gap-2">
-          <SheetButton kind="quiet-danger" onClick={onDelete} className="-mr-2">
+          <SheetButton
+            kind="quiet-danger"
+            onClick={() => {
+              clear();
+              onDelete();
+            }}
+            className="-mr-2"
+          >
             מחיקה
           </SheetButton>
           <div className="flex gap-2">
-            <SheetButton onClick={onClose}>ביטול</SheetButton>
+            <SheetButton onClick={close}>ביטול</SheetButton>
             <SheetButton kind="primary" type="submit" form={EDIT_FORM} disabled={pending}>
               {pending ? "שומר…" : "שמירה"}
             </SheetButton>
@@ -762,11 +814,15 @@ function ArchivedSheet({ plan, open, onClose, onDelete }: { plan: PlanView; open
 const WITHDRAW_FORM = "withdraw-plan-form";
 
 function WithdrawSheet({ plan, funds, open, onClose }: { plan: PlanView; funds: readonly FundOption[]; open: boolean; onClose: () => void }) {
-  const { pending, error, run } = useWrite(onClose);
+  const { pending, error, run, clear } = useWrite(onClose);
+  const close = () => {
+    clear();
+    onClose();
+  };
   return (
     <Sheet
       open={open}
-      onClose={onClose}
+      onClose={close}
       title={
         <>
           משיכה מ<bdi>{plan.name}</bdi>
@@ -775,7 +831,7 @@ function WithdrawSheet({ plan, funds, open, onClose }: { plan: PlanView; funds: 
       subtitle="כמה יוצא מכל קרן. מה שנשאר חוזר לפנוי, והתוכנית עוברת לארכיון."
       footer={
         <div className="flex w-full justify-end gap-2">
-          <SheetButton onClick={onClose}>ביטול</SheetButton>
+          <SheetButton onClick={close}>ביטול</SheetButton>
           <SheetButton kind="primary" type="submit" form={WITHDRAW_FORM} disabled={pending}>
             {pending ? "מושך…" : "משיכה"}
           </SheetButton>
@@ -873,12 +929,15 @@ function WithdrawForm({
 // --- delete --------------------------------------------------------------------------------
 
 function DeleteSheet({ plan, open, onClose, onBack }: { plan: PlanView; open: boolean; onClose: () => void; onBack: () => void }) {
-  const { pending, error, run } = useWrite(onClose);
+  const { pending, error, run, clear } = useWrite(onClose);
   const holds = (figure(plan.saved) ?? 0) > 0 && plan.status !== "archived";
   return (
     <Sheet
       open={open}
-      onClose={onClose}
+      onClose={() => {
+        clear();
+        onClose();
+      }}
       title={
         <>
           למחוק את <bdi>{plan.name}</bdi>?
@@ -886,7 +945,14 @@ function DeleteSheet({ plan, open, onClose, onBack }: { plan: PlanView; open: bo
       }
       footer={
         <div className="flex w-full justify-end gap-2">
-          <SheetButton onClick={onBack}>חזרה</SheetButton>
+          <SheetButton
+            onClick={() => {
+              clear();
+              onBack();
+            }}
+          >
+            חזרה
+          </SheetButton>
           <SheetButton kind="danger" disabled={pending} onClick={() => run(() => deletePlanAction(plan.id))}>
             {pending ? "מוחק…" : "מחיקת התוכנית"}
           </SheetButton>

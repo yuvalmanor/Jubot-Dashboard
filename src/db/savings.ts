@@ -187,8 +187,8 @@ export async function updateSavingsPlan(
 
 /**
  * Delete a plan, its Accounts and its movements. The dated balances its Deposits and
- * Withdrawals wrote stay: that money really moved, so it stays in the fund — and,
- * no longer any plan's, reads as פנוי. Taken under the movements lock, so it never
+ * Withdrawals wrote stay: that money really moved, so it stays in the fund, no
+ * longer any plan's. Taken under the movements lock, so it never
  * interleaves with an assignment or a Withdrawal reading the same Earmarks.
  */
 export async function deleteSavingsPlan(planId: string): Promise<boolean> {

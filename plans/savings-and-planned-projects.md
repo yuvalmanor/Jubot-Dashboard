@@ -156,7 +156,7 @@ Savings complete: what each fund is made of, and how a plan ends.
     החודש.
   - It reads "הסתיים · X מתוך Y" when its period ends short, with "extend" and "withdraw".
   - A plan is editable at any time without touching past movements.
-  - The plan's page lists its history.
+  - The plan's page lists its history. (Since moved into the plan's edit dialog on חסכונות.)
 - **משיכה.**
   - The funds are prefilled from the plan's Earmarks, and the amounts can be edited.
   - Balances go down on מיפוי with negative Contributions.

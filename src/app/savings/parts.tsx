@@ -4,7 +4,7 @@ import type { CalendarMonth } from "@/domain/time/calendar-month";
 
 import type { SavingsErrorCode } from "./actions";
 
-/** The pieces חסכונות and a plan's page share. */
+/** The pieces of חסכונות drawn on the server: the plan card, its tags and the notices. */
 
 export function shekels(amount: Money): string {
   return format(amount, { withMinorUnits: false });
