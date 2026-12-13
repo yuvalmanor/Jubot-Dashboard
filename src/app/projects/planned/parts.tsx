@@ -1,5 +1,6 @@
 import { type Money, format, isZero, toMajorUnits } from "@/domain/money/money";
 import {
+  type FiguresIn,
   type FundingSource,
   type PlannedProjectReading,
   RSU_LINE_NAMES,
@@ -33,10 +34,27 @@ export function sourceTitle(source: FundingSource, names: { account: (id: string
   }
 }
 
-/** דרוש, מכוסה, חסר — or מעבר לנדרש once the sources bring more. */
-export function ThreeFigures({ reading, size = "large" }: { reading: PlannedProjectReading; size?: "large" | "small" }) {
+/**
+ * דרוש, מכוסה, חסר — or מעבר לנדרש once the sources bring more. A dollar Project
+ * also shows each figure in shekels, small, beneath it.
+ */
+export function ThreeFigures({
+  reading,
+  size = "large",
+  shekels = null,
+}: {
+  reading: PlannedProjectReading;
+  size?: "large" | "small";
+  shekels?: FiguresIn | null;
+}) {
   const big = size === "large" ? "text-2xl sm:text-[28px]" : "text-base";
   const over = !isZero(reading.beyond);
+  const second = (amount: Money | undefined, figure: string) =>
+    amount === undefined ? null : (
+      <dd className="tabular text-xs text-stone-500" data-shekels={figure}>
+        <bdi>≈ {whole(amount)}</bdi>
+      </dd>
+    );
   return (
     <dl className="grid grid-cols-3 gap-3" data-figures={reading.project.id}>
       <div>
@@ -44,18 +62,21 @@ export function ThreeFigures({ reading, size = "large" }: { reading: PlannedProj
         <dd className={`tabular font-semibold text-stone-900 ${big}`} data-figure="needed">
           <bdi>{whole(reading.needed)}</bdi>
         </dd>
+        {second(shekels?.needed, "needed")}
       </div>
       <div>
         <dt className="text-xs text-stone-500">מכוסה</dt>
         <dd className={`tabular font-semibold text-emerald-700 ${big}`} data-figure="covered">
           <bdi>{whole(reading.covered)}</bdi>
         </dd>
+        {second(shekels?.covered, "covered")}
       </div>
       <div>
         <dt className="text-xs text-stone-500">{over ? "מעבר לנדרש" : "חסר"}</dt>
         <dd className={`tabular font-semibold ${over ? "text-stone-900" : isZero(reading.missing) ? "text-stone-400" : "text-red-700"} ${big}`} data-figure="missing">
           <bdi>{whole(over ? reading.beyond : reading.missing)}</bdi>
         </dd>
+        {second(over ? shekels?.beyond : shekels?.missing, "missing")}
       </div>
     </dl>
   );

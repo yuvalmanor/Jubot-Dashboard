@@ -9,11 +9,14 @@ import { findPersonByEmail } from "@/db/people";
 import { loadBalanceUpdates, loadMapPositions, loadPositionBalances } from "@/db/where-is-the-money";
 import { type Money, toDecimalString } from "@/domain/money/money";
 import {
+  type FiguresIn,
   type FundingSource,
   type PlannedProjectReading,
+  type PlanningRate,
   RSU_LINES,
   RSU_LINE_NAMES,
   type SourceReading,
+  figuresIn,
   lineTaxBasisPoints,
   readPlannedProject,
 } from "@/domain/projects/planned-project";
@@ -96,7 +99,8 @@ async function load(id: string) {
       value: planning.rsu === null ? null : whole(planning.rsu[line]),
       tax: PERCENT.format(asPercent(lineTaxBasisPoints(line, planning.taxRates)) / 100),
     }));
-    return { kind: "ok" as const, reading, titles, funds, rsu, names };
+    const shekels = figuresIn(reading, "ILS", planning.rate);
+    return { kind: "ok" as const, reading, titles, funds, rsu, names, shekels, rate: shekels === null ? reading.rate : planning.rate };
   } catch (error) {
     if (error instanceof DatabaseNotConfiguredError) return { kind: "unavailable" as const, reason: "משתנה הסביבה DATABASE_URL אינו מוגדר." };
     return { kind: "unavailable" as const, reason: error instanceof Error ? error.message : String(error) };
@@ -125,11 +129,16 @@ function Body({
   titles,
   funds,
   rsu,
+  shekels,
+  rate,
 }: {
   reading: PlannedProjectReading;
   titles: ReadonlyMap<string, string>;
   funds: readonly FundOption[];
   rsu: readonly RsuOption[];
+  shekels: FiguresIn | null;
+  /** The rate the page names: the one sources were converted at, or the one its shekels were read at. */
+  rate: PlanningRate | null;
 }) {
   const { project } = reading;
   const view = { id: project.id, name: project.name, currency: project.currency, required: plain(project.required) };
@@ -138,16 +147,16 @@ function Body({
       <section className="rounded-card bg-surface p-5 shadow-card sm:p-6" aria-label="מימון">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <ThreeFigures reading={reading} />
+            <ThreeFigures reading={reading} shekels={shekels} />
           </div>
           <PlannedProjectActions project={view} />
         </div>
         <div className="mt-5">
           <FundingBar reading={reading} titles={titles} />
         </div>
-        {reading.rate === null ? null : (
+        {rate === null ? null : (
           <p className="mt-3 text-xs text-stone-500" data-rate="true">
-            לפי שער היום · {reading.rate.name} <bdi className="tabular">{reading.rate.rate.rate.toFixed(3)}</bdi> · {formatDate(reading.rate.on)}
+            לפי שער היום · {rate.name} <bdi className="tabular">{rate.rate.rate.toFixed(3)}</bdi> · {formatDate(rate.on)}
           </p>
         )}
         {reading.unconverted.length === 0 ? null : (

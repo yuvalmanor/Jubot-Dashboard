@@ -15,7 +15,7 @@ import {
   loadProjects,
 } from "@/db/projects";
 import { type Currency, format, ratio } from "@/domain/money/money";
-import { type PlannedProjectReading, readPlannedProject } from "@/domain/projects/planned-project";
+import { type FiguresIn, type PlannedProjectReading, figuresIn, readPlannedProject } from "@/domain/projects/planned-project";
 import { type ProjectReading, readProjects } from "@/domain/projects/projects";
 import { type Account, VALUE_BASIS_LABELS } from "@/domain/snapshot/snapshot";
 import { dateKey, dateOf, formatDate } from "@/domain/time/calendar-date";
@@ -102,13 +102,15 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
 
 // --- loading -----------------------------------------------------------------
 
+type PlannedCard = { reading: PlannedProjectReading; titles: ReadonlyMap<string, string>; shekels: FiguresIn | null };
+
 type Loaded =
   | {
       kind: "ok";
       person: Person | null;
       readings: readonly ProjectReading[];
       accounts: readonly Account[];
-      planned: readonly { reading: PlannedProjectReading; titles: ReadonlyMap<string, string> }[];
+      planned: readonly PlannedCard[];
     }
   | { kind: "unavailable"; reason: string };
 
@@ -134,7 +136,11 @@ async function loadPage(email: string): Promise<Loaded> {
         taxRates: planning.taxRates,
         rate: planning.rate,
       });
-      return { reading, titles: new Map(reading.sources.map((source) => [source.source.id, sourceTitle(source.source, names)])) };
+      return {
+        reading,
+        titles: new Map(reading.sources.map((source) => [source.source.id, sourceTitle(source.source, names)])),
+        shekels: figuresIn(reading, "ILS", planning.rate),
+      };
     });
     const [legs, expenses, distributions, valuations] = await Promise.all([
       loadFundingLegs(projects),
@@ -165,7 +171,7 @@ async function loadPage(email: string): Promise<Loaded> {
  * Project lives only here and on its own page — nothing on מיפוי, שווי נטו or the
  * Annual Review reads it.
  */
-function PlannedSection({ planned }: { planned: readonly { reading: PlannedProjectReading; titles: ReadonlyMap<string, string> }[] }) {
+function PlannedSection({ planned }: { planned: readonly PlannedCard[] }) {
   return (
     <section aria-labelledby="planned-heading" data-planned-section="true">
       <div className="flex items-center justify-between gap-2">
@@ -176,7 +182,7 @@ function PlannedSection({ planned }: { planned: readonly { reading: PlannedProje
       </div>
       {planned.length === 0 ? null : (
         <ul className="mt-3 grid gap-3 sm:grid-cols-2">
-          {planned.map(({ reading, titles }) => (
+          {planned.map(({ reading, titles, shekels }) => (
             <li key={reading.project.id} data-planned={reading.project.id}>
               <Link
                 href={`/projects/planned/${reading.project.id}` as Route}
@@ -186,7 +192,7 @@ function PlannedSection({ planned }: { planned: readonly { reading: PlannedProje
                   <bdi>{reading.project.name}</bdi>
                 </p>
                 <div className="mt-2">
-                  <ThreeFigures reading={reading} size="small" />
+                  <ThreeFigures reading={reading} size="small" shekels={shekels} />
                 </div>
                 <div className="mt-3">
                   <FundingBar reading={reading} titles={titles} legend={false} />

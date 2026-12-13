@@ -39,6 +39,7 @@ import {
   isNegative,
   isZero,
   multiply,
+  negate,
   subtract,
   zero,
 } from "@/domain/money/money";
@@ -452,6 +453,33 @@ export function readPlannedProject(input: {
     sources: readings,
     rate: readings.some((reading) => reading.converted) ? rate : null,
     unconverted: readings.filter((reading) => reading.inProject === null).map((reading) => reading.source.id),
+  };
+}
+
+/** The three figures again in another currency: the shekels beside a dollar Project. */
+export interface FiguresIn {
+  readonly needed: Money;
+  readonly covered: Money;
+  readonly missing: Money;
+  readonly beyond: Money;
+}
+
+/**
+ * A Project's figures read in another currency at the rate: needed and covered are
+ * converted, and missing or beyond follow from them, so the three still add up.
+ * Null when the Project is already in that currency or no rate converts it.
+ */
+export function figuresIn(reading: PlannedProjectReading, currency: Currency, rate: PlanningRate | null): FiguresIn | null {
+  if (reading.project.currency === currency) return null;
+  const needed = inCurrency(reading.needed, currency, rate);
+  const covered = inCurrency(reading.covered, currency, rate);
+  if (needed === null || covered === null) return null;
+  const left = subtract(needed, covered);
+  return {
+    needed,
+    covered,
+    missing: isNegative(left) ? zero(currency) : left,
+    beyond: isNegative(left) ? negate(left) : zero(currency),
   };
 }
 

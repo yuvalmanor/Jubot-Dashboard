@@ -21,6 +21,7 @@ import {
   buildPlannedProject,
   deletePlannedProject,
   editPlanSource,
+  figuresIn,
   projectEarmarksOf,
   readPlannedProject,
   removeFundingSource,
@@ -155,6 +156,37 @@ describe("covered and missing", () => {
     const reading = readPlannedProject({ project: cgm3, sources: [loan], plans: [], movements: [], taxRates: RATES, rate: RATE });
     expect(reading.rate).toBeNull();
     expect(reading.missing).toEqual(USD(0));
+  });
+
+  it("read a dollar Project's figures in shekels too, still adding up", () => {
+    const { plan, all } = cgm3Sources();
+    const reading = readPlannedProject({ project: cgm3, sources: all, plans: [plan], movements: [], taxRates: RATES, rate: RATE });
+    // $150,000 at 3.70 is 555,000₪; $118,513.51 is 438,499.99₪; missing is the difference.
+    expect(figuresIn(reading, "ILS", RATE)).toEqual({
+      needed: ILS(555_000),
+      covered: ILS(438_499.99),
+      missing: ILS(116_500.01),
+      beyond: ILS(0),
+    });
+  });
+
+  it("read the shekels of a dollar Project whose sources are all dollars, at the rate handed in", () => {
+    const loan = buildFundingSource("l", "cgm3", { kind: "loan", lender: "Mercury", amount: USD(160_000) }, context());
+    const reading = readPlannedProject({ project: cgm3, sources: [loan], plans: [], movements: [], taxRates: RATES, rate: RATE });
+    expect(figuresIn(reading, "ILS", RATE)).toEqual({
+      needed: ILS(555_000),
+      covered: ILS(592_000),
+      missing: ILS(0),
+      beyond: ILS(37_000),
+    });
+  });
+
+  it("give no second reading for a shekel Project, or without a rate", () => {
+    const flat = buildPlannedProject("flat", { name: "דירה", required: ILS(500_000) });
+    const shekels = readPlannedProject({ project: flat, sources: [], plans: [], movements: [], taxRates: RATES, rate: RATE });
+    expect(figuresIn(shekels, "ILS", RATE)).toBeNull();
+    const dollars = readPlannedProject({ project: cgm3, sources: [], plans: [], movements: [], taxRates: RATES, rate: null });
+    expect(figuresIn(dollars, "ILS", null)).toBeNull();
   });
 });
 
