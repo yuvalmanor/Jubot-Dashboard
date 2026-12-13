@@ -110,10 +110,11 @@ The first usable version of חסכונות: create a plan, then do the month in 
       planning panel.
 - [x] The scenario tables and the old earmarks table are gone. Nothing in `src` imports the
       old planning code.
-- [ ] Each money-market fund is its own Account on מיפוי. The total's past balances are
+- [x] Each money-market fund is its own Account on מיפוי. The total's past balances are
       unchanged, and the household total on the split date is the same before and after.
-      _Open: the split works and keeps the total (shown on demo data, 294,000 ₪ into two
-      funds on one day). The production split needs the household's real funds and balances._
+      _Production, 2026-12-13: the total (490,487 ₪, last read 2026-12-05) closed, and איילון,
+      אלטשולר שחם and מור opened at 490,500 ₪ together. The 13 ₪ is eight days of growth
+      since the total's last reading, not the split._
 - [x] A plan can be created with or without a target and with or without months. Its card
       reads as specified in both forms. Covered by tests.
 - [x] Deposits are refused until the עו"ש has a balance dated this month, and an update on
